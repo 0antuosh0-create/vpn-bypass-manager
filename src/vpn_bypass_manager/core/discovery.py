@@ -179,7 +179,12 @@ class DiscoveryReport:
 
     @property
     def is_ready(self) -> bool:
-        return any(c.compatible and c.status in ("ready", "running") for c in self.clients)
+        return any(
+            c.client_id in ("arman_vpn", "v2rayn")
+            and c.compatible
+            and c.status in ("ready", "running")
+            for c in self.clients
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

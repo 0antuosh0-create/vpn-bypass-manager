@@ -169,6 +169,7 @@ class ClientDriftInfo:
     stale_managed_domains: list[str] = field(default_factory=list)
     missing_apps: list[str] = field(default_factory=list)
     stale_managed_apps: list[str] = field(default_factory=list)
+    bittorrent_drift: bool = False
     needs_restart: bool = False
     elevated: bool = False
 
@@ -179,6 +180,7 @@ class ClientDriftInfo:
             or self.stale_managed_domains
             or self.missing_apps
             or self.stale_managed_apps
+            or self.bittorrent_drift
         )
 
     @property

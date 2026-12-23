@@ -103,9 +103,13 @@ class ArmanVpnAdapter(VpnClientAdapter):
             return self.api_base_override.rstrip("/")
         listen = "127.0.0.1:10820"
         if cfg and isinstance(cfg.get("dashboard"), dict):
-            listen = cfg["dashboard"].get("listen") or listen
+            listen = str(cfg["dashboard"].get("listen") or listen).strip()
         if listen.startswith(":"):
             listen = f"127.0.0.1{listen}"
+        elif listen.startswith("0.0.0.0:"):
+            listen = f"127.0.0.1:{listen.split(':', 1)[1]}"
+        elif listen.startswith("[::]:"):
+            listen = f"127.0.0.1:{listen.split(']:', 1)[1]}"
         return f"http://{listen}"
 
     def _api_request(
@@ -116,7 +120,9 @@ class ArmanVpnAdapter(VpnClientAdapter):
         timeout: float = 2.0,
         cfg: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
-        """Query Arman VPN local API using token in memory only (never logged or stored)."""
+        """Query Arman VPN local API using token in memory only (strictly loopback)."""
+        from urllib.parse import urlparse
+
         self._last_api_error = ""
         if not self.token_path.exists():
             self._last_api_error = "فایل توکن API محلی یافت نشد."
@@ -133,6 +139,11 @@ class ArmanVpnAdapter(VpnClientAdapter):
         if cfg is None and not self.api_base_override:
             cfg = self._read_config_disk()
         url = f"{self._get_api_base(cfg)}{endpoint}"
+        host = (urlparse(url).hostname or "").lower()
+        if host not in ("127.0.0.1", "localhost", "::1"):
+            self._last_api_error = "آدرس API محلی غیر-loopback رد شد."
+            logger.warning("Refused to send Arman VPN local token to non-loopback host: %s", host)
+            return None
         headers = {"X-Local-Token": token}
         data = None
         if payload is not None:
@@ -398,7 +409,8 @@ class ArmanVpnAdapter(VpnClientAdapter):
                     success=False,
                     message=f"ذخیره تنظیمات از طریق API محلی Arman VPN ناموفق بود{err_detail}.",
                 )
-            restart_required = bool(res.get("proxy_restarted", False))
+            proxy_restarted = bool(res.get("proxy_restarted", False))
+            restart_required = False
             for _ in range(4):
                 rt = self._api_request("GET", "/api/routing", timeout=1.5, cfg=cfg)
                 if rt and (rt.get("active") or not rt.get("updating")):
@@ -406,7 +418,11 @@ class ArmanVpnAdapter(VpnClientAdapter):
                         warnings.append(rt.get("error") or "فهرست‌های مسیریابی در حال بارگذاری هستند.")
                     break
                 time.sleep(0.15)
-            msg = "تنظیمات به‌صورت زنده روی Arman VPN اعمال و ذخیره شد."
+            msg = (
+                "تنظیمات به‌صورت زنده روی Arman VPN اعمال شد و هسته آن به‌صورت خودکار مجدداً راه‌اندازی شد."
+                if proxy_restarted
+                else "تنظیمات به‌صورت زنده روی Arman VPN اعمال و ذخیره شد."
+            )
         else:
             atomic_write_json(self.config_path, cfg)
             pids = find_running_pids(["arman-vpn.exe", "arman-vpn-core.exe"])
@@ -466,8 +482,9 @@ class ArmanVpnAdapter(VpnClientAdapter):
 
         routing = cfg.get("routing", {})
         expected = _rule_token(rule)
-        direct_list = [str(x).strip() for x in (routing.get("direct") or [])]
-        saved = bool(routing.get("enabled")) and expected in direct_list
+        expected_low = expected.lower()
+        direct_list_low = [str(x).strip().lower() for x in (routing.get("direct") or [])]
+        saved = bool(routing.get("enabled")) and expected_low in direct_list_low
 
         if not saved:
             return DomainVerifyResult(

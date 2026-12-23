@@ -156,10 +156,11 @@ def _exception_tokens(rule: DomainRule) -> list[str]:
 
 def _parse_xray_domain(raw: str, managed_domains: set[str]) -> ClientRuleEntry | None:
     text = raw.strip()
-    if text.startswith("domain:"):
+    low = text.lower()
+    if low.startswith("domain:"):
         dom = text[7:].strip().lower()
         return ClientRuleEntry(dom, True, text, is_managed=(dom in managed_domains))
-    if text.startswith("full:"):
+    if low.startswith("full:"):
         dom = text[5:].strip().lower()
         return ClientRuleEntry(dom, False, text, is_managed=(dom in managed_domains))
     return None

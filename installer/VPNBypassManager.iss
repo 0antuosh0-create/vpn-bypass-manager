@@ -20,9 +20,10 @@ AppUpdatesURL={#MyAppURL}/releases
 DefaultDirName={localappdata}\Programs\VPNBypassManager
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
-; Per-user installation avoids unnecessary UAC elevation
+; Per-user installation avoids unnecessary UAC elevation and keeps {localappdata} consistent
 PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
+VersionInfoVersion={#MyAppVersion}.0
+VersionInfoProductName={#MyAppName}
 OutputDir=..\installer_output
 OutputBaseFilename=VPNBypassManager-Setup-{#MyAppVersion}
 SetupIconFile=..\src\vpn_bypass_manager\ui\assets\app.ico

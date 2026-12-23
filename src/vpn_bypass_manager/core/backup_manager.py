@@ -79,7 +79,9 @@ class BackupManager:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         suffix = "baseline" if is_baseline else "snapshot"
         backup_id = f"{stamp}_{suffix}"
-        snap_dir = self.backups_dir / backup_id
+        snap_dir = self._safe_backup_dir(backup_id)
+        if snap_dir is None:
+            raise ValueError(f"شناسه پشتیبان نامعتبر است: {backup_id}")
         snap_dir.mkdir(parents=True, exist_ok=False)
 
         try:
@@ -135,7 +137,10 @@ class BackupManager:
             raise
 
     def save_record(self, record: BackupRecord) -> None:
-        atomic_write_json(self.backups_dir / record.backup_id / "manifest.json", record.to_dict())
+        snap_dir = self._safe_backup_dir(record.backup_id)
+        if snap_dir is None:
+            raise ValueError(f"شناسه پشتیبان نامعتبر است: {record.backup_id}")
+        atomic_write_json(snap_dir / "manifest.json", record.to_dict())
 
     def record_created_files(self, record: BackupRecord, client_id: str, modified_files: list[str]) -> None:
         updated = False
@@ -212,7 +217,9 @@ class BackupManager:
         if not record:
             raise FileNotFoundError(f"نسخه پشتیبان {backup_id} یافت نشد.")
 
-        snap_dir = self.backups_dir / backup_id
+        snap_dir = self._safe_backup_dir(backup_id)
+        if snap_dir is None:
+            raise ValueError(f"شناسه پشتیبان نامعتبر است: {backup_id}")
         selected = [
             f for f in record.files if client_id is None or f.client_id == client_id
         ]
@@ -267,8 +274,8 @@ class BackupManager:
         for rec in to_prune:
             if rec.backup_id == protected_id:
                 continue
-            target_dir = self.backups_dir / rec.backup_id
-            if target_dir.is_dir():
+            target_dir = self._safe_backup_dir(rec.backup_id)
+            if target_dir is not None and target_dir.is_dir():
                 shutil.rmtree(target_dir, ignore_errors=True)
                 deleted += 1
         return deleted

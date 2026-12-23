@@ -135,14 +135,18 @@ class SyncEngine:
                             st.download_in_sync = effective_app_set.issubset(configured_progs)
                         else:
                             st.download_in_sync = not bool(prev_apps & configured_progs)
+                        bt_drift = False
                         if adapter.client_id == "v2rayn" and hasattr(adapter, "has_bittorrent_rule"):
                             has_bt = bool(adapter.has_bittorrent_rule())
                             prev_bt = self.registry.get_managed_bittorrent(adapter.client_id)
                             if _bt and not has_bt:
                                 st.download_in_sync = False
+                                bt_drift = True
                             elif not _bt and prev_bt and has_bt:
                                 st.download_in_sync = False
+                                bt_drift = True
                     else:
+                        bt_drift = False
                         st.download_in_sync = True
 
                     if adapter.client_id not in disabled_clients:
@@ -162,6 +166,7 @@ class SyncEngine:
                             stale_managed_domains=stale_domains,
                             missing_apps=missing_apps,
                             stale_managed_apps=stale_apps,
+                            bittorrent_drift=bt_drift,
                             needs_restart=bool(st.restart_required),
                             elevated=bool(st.elevated),
                         )
@@ -268,6 +273,7 @@ class SyncEngine:
         adapter: VpnClientAdapter,
         expected_domains: set[str],
         expected_apps: set[str],
+        expected_bt: bool | None = None,
     ) -> tuple[bool, str]:
         """Re-read a client's persisted rules after sync to confirm convergence."""
         current_domains = {e.domain for e in adapter.read_rules()}
@@ -280,6 +286,14 @@ class SyncEngine:
             missing_apps = sorted(expected_apps - current_apps)
             if missing_apps:
                 parts.append(f"برنامه‌های جاافتاده: {', '.join(missing_apps[:5])}")
+        if (
+            expected_bt is not None
+            and adapter.client_id == "v2rayn"
+            and hasattr(adapter, "has_bittorrent_rule")
+        ):
+            has_bt = bool(adapter.has_bittorrent_rule())
+            if has_bt != expected_bt:
+                parts.append("قانون BitTorrent منطبق نیست")
         if parts:
             return (False, "؛ ".join(parts))
         return (True, "همگام‌سازی پس از اعمال تأیید شد.")
@@ -412,8 +426,9 @@ class SyncEngine:
                     )
                     # Post-sync verification
                     try:
+                        expected_bt_flag = (bt_direct and adapter.client_id == "v2rayn") if adapter.client_id == "v2rayn" else None
                         ver_ok, ver_msg = self.verify_client_sync(
-                            adapter, expected_dom_set, expected_app_set
+                            adapter, expected_dom_set, expected_app_set, expected_bt=expected_bt_flag
                         )
                         res.verified = ver_ok
                         res.verification_summary = ver_msg

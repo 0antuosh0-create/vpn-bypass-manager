@@ -33,13 +33,16 @@ def _get_direct_wifi_or_eth_ip() -> str:
     try:
         import psutil
         import socket as _sock
+        from vpn_bypass_manager.core.traffic_monitor import (
+            classify_interface,
+            query_windows_adapter_metadata,
+        )
 
+        meta_map = query_windows_adapter_metadata()
         stats = psutil.net_if_stats()
         addrs = psutil.net_if_addrs()
-        skip_tokens = ("arman", "tun", "tap", "wg", "vpn", "loopback", "wiresock", "xray", "sing", "vethernet", "vmware", "virtualbox")
         for alias, addr_list in addrs.items():
-            low = alias.lower()
-            if any(tok in low for tok in skip_tokens):
+            if classify_interface(alias, meta_map.get(alias)) != "physical":
                 continue
             st = stats.get(alias)
             if st is not None and not st.isup:
