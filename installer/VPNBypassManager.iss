@@ -5,7 +5,7 @@
 #define MyAppNameFa "مدیریت استثناهای VPN"
 #define MyAppVersion "1.0.0"
 #define MyAppPublisher "VPN Bypass Manager Contributors"
-#define MyAppURL "https://github.com/OWNER/vpn-bypass-manager"
+#define MyAppURL "https://github.com/0antuosh0-create/vpn-bypass-manager"
 #define MyAppExeName "VPNBypassManager.exe"
 
 [Setup]

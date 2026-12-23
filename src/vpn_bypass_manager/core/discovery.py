@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import platform
 import shutil
 import struct
 import sys
@@ -191,12 +190,18 @@ class DiscoveryReport:
 
 
 def _discover_os_info(data_dir: Path) -> OsEnvironmentInfo:
+    # Use instant sys.getwindowsversion() + env vars instead of slow platform.uname() (~84 ms savings)
     build = 0
+    os_name = "Windows" if sys.platform == "win32" else sys.platform
+    os_ver = ""
     if hasattr(sys, "getwindowsversion"):
         try:
-            build = int(sys.getwindowsversion().build)
+            wv = sys.getwindowsversion()
+            build = int(wv.build)
+            os_ver = f"{wv.major}.{wv.minor}.{wv.build}"
         except Exception:
             build = 0
+    arch = os.environ.get("PROCESSOR_ARCHITECTURE") or ("AMD64" if struct.calcsize("P") == 8 else "x86")
     free_mb = 0
     try:
         data_dir.mkdir(parents=True, exist_ok=True)
@@ -219,10 +224,10 @@ def _discover_os_info(data_dir: Path) -> OsEnvironmentInfo:
         else str(Path(__file__).resolve().parents[3])
     )
     return OsEnvironmentInfo(
-        os_name=platform.system(),
-        os_version=platform.version(),
+        os_name=os_name,
+        os_version=os_ver or os_name,
         build_number=build,
-        architecture=platform.machine() or ("64-bit" if struct.calcsize("P") == 8 else "32-bit"),
+        architecture=arch,
         is_admin=is_current_process_admin(),
         free_disk_mb=free_mb,
         install_dir=install_dir,

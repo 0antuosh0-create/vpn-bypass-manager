@@ -288,6 +288,9 @@ class MainWindow(QMainWindow):
         self._sync_queue: list[tuple[str, list[str] | None, dict | None]] = []
         self._last_statuses: list[ClientStatus] = []
         self._last_drifts: list[ClientDriftInfo] = []
+        self._dirty_downloads = True
+        self._dirty_logs = True
+        self._dirty_backups = True
         self._verify_popup_rule_id: str | None = None
         self._active_jobs: set[QThread] = set()
         self._icon_cache: dict[tuple[str, str, bool], object] = {}
@@ -714,11 +717,14 @@ class MainWindow(QMainWindow):
         prev_idx = self.stack.currentIndex()
         self.stack.setCurrentIndex(index)
         current = self.stack.currentWidget()
-        if current is self.backups_page:
+        if current is self.backups_page and self._dirty_backups:
+            self._dirty_backups = False
             self.backups_page.refresh()
-        elif current is self.downloads_page:
+        elif current is self.downloads_page and self._dirty_downloads:
+            self._dirty_downloads = False
             self.downloads_page.refresh(self._last_statuses or None)
-        elif current is self.logs_page:
+        elif current is self.logs_page and self._dirty_logs:
+            self._dirty_logs = False
             self.logs_page.refresh_logs()
         theme_name = self.registry.settings.theme
         if prev_idx != index and 0 <= prev_idx < len(self._nav_buttons):
@@ -858,16 +864,23 @@ class MainWindow(QMainWindow):
         if prev_conn != cur_conn:
             self.traffic_monitor.invalidate_stats_cache()
         self._last_statuses = statuses
+        self._dirty_downloads = True
+        self._dirty_logs = True
+        self._dirty_backups = True
         self._update_topbar(statuses)
         self.overview_page.refresh(statuses, drifts=self._last_drifts)
         # Avoid showing duplicate restart banners on Overview
         if self.sync_banner.isVisible() and self.sync_banner_action_btn.isVisible():
             self.overview_page.attn_frame.hide()
-        self.downloads_page.refresh(statuses)
+        if self.stack.currentWidget() is self.downloads_page:
+            self._dirty_downloads = False
+            self.downloads_page.refresh(statuses)
         self.clients_page.refresh(statuses)
         if self.stack.currentWidget() is self.backups_page:
+            self._dirty_backups = False
             self.backups_page.refresh()
         elif self.stack.currentWidget() is self.logs_page:
+            self._dirty_logs = False
             self.logs_page.refresh_logs()
 
     def _update_topbar(self, statuses: list[ClientStatus]) -> None:

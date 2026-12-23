@@ -3,7 +3,7 @@
 **Project:** VPN Bypass Manager (`v1.0.0`)  
 **Date:** 2026-12-23  
 **Platform:** Windows 11 (`10.0.26100`, AMD64), Python `3.14.2`, PySide6 `6.11.1`, psutil `7.2.2`, PyInstaller `6.22.3`, Inno Setup `6.7.3`  
-**Pre-Phase-11 Backup:** `C:\Users\ALL DIGITAL\vpn-bypass-manager-phase11-backup-20261223-172132`
+**Pre-Phase-11 Backup:** `%USERPROFILE%\vpn-bypass-manager-phase11-backup-20261223-172132`
 
 ---
 

@@ -40,7 +40,7 @@ Use Windows **Settings → Apps → Installed apps → VPN Bypass Manager → Un
 ## Running from Source & Testing
 
 ```powershell
-git clone https://github.com/OWNER/vpn-bypass-manager.git
+git clone https://github.com/0antuosh0-create/vpn-bypass-manager.git
 cd vpn-bypass-manager
 pip install -r requirements.txt pytest
 pip install -e . --no-build-isolation --no-deps

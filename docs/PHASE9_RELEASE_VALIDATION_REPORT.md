@@ -3,7 +3,7 @@
 **Project:** VPN Bypass Manager (`v1.0.0`)  
 **Date:** 2026-12-23  
 **Platform:** Windows 11 (`10.0.26100`, AMD64), Python `3.14.2`, PySide6 `6.11.1`, psutil `7.2.2`, PyInstaller `6.22.3`, Inno Setup `6.7.3`  
-**Pre-Phase-9 Backup:** `C:\Users\ALL DIGITAL\vpn-bypass-manager-phase9-backup-20261223-170833` (includes previous v1.0.0 installer, portable ZIP, and source tree)
+**Pre-Phase-9 Backup:** `%USERPROFILE%\vpn-bypass-manager-phase9-backup-20261223-170833` (includes previous v1.0.0 installer, portable ZIP, and source tree)
 
 ---
 
@@ -12,7 +12,7 @@
 Core backend integrity, security hygiene, discovery scenarios, packaging, checksums, and automated regression tests (`67/67` passed in `41.29s`) are verified on Windows 11. Public release carries **explicitly disclosed, non-hidden limitations**:
 1. No clean Windows VM was available for an end-to-end install/upgrade/uninstall walkthrough.
 2. Binaries (`VPNBypassManager.exe` and `VPNBypassManager-Setup-1.0.0.exe`) are **unsigned** (no OV/EV certificate).
-3. GitHub `MyAppURL` / clone URL placeholders still read `OWNER/vpn-bypass-manager` until the target repository URL is provided.
+3. GitHub `MyAppURL` / clone URL updated in Phase 12 to `https://github.com/0antuosh0-create/vpn-bypass-manager`.
 4. No GitHub remote exists yet; commits remain strictly local awaiting explicit user approval.
 
 ---

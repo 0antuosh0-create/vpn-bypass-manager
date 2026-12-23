@@ -87,6 +87,42 @@ jobs:
             "$hash  $($_.Name)"
           } | Set-Content -Path "installer_output\SHA256SUMS.txt" -Encoding UTF8
 
+      - name: Verify installer on clean Windows runner (install, upgrade, smoke-check, uninstall)
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $ver = if ($env:GITHUB_REF_NAME -match '^v(.+)$') { $matches[1] } else { "1.0.0" }
+          $setup = (Resolve-Path "installer_output\VPNBypassManager-Setup-$ver.exe").Path
+          $installDir = "$env:LOCALAPPDATA\Programs\VPNBypassManager"
+          $dataDir = "$env:LOCALAPPDATA\VPNBypassManager"
+
+          # 1. Clean silent per-user install
+          $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Clean install failed with exit code $($p.ExitCode)" }
+          $installedExe = Join-Path $installDir "VPNBypassManager.exe"
+          if (-not (Test-Path $installedExe)) { throw "Installed EXE missing at $installedExe" }
+
+          # 2. Smoke-check installed EXE & verify user-data marker preservation across upgrade
+          $s = Start-Process -FilePath $installedExe -ArgumentList "--smoke-check" -Wait -PassThru
+          if ($s.ExitCode -ne 0) { throw "Installed EXE smoke-check failed with exit code $($s.ExitCode)" }
+          New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+          $marker = Join-Path $dataDir "registry.json"
+          '{"schema_version":2,"migrated_initial":true,"settings":{"theme":"dark","setup_completed":true},"rules":[{"domain":"keep.example.ir","include_subdomains":true,"enabled":true}]}' | Set-Content -Path $marker -Encoding UTF8
+
+          # 3. Silent in-place upgrade preserves user data
+          $u = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "Upgrade install failed with exit code $($u.ExitCode)" }
+          if (-not (Select-String -Path $marker -Pattern "keep.example.ir" -Quiet)) { throw "User data lost during upgrade!" }
+
+          # 4. Silent uninstall preserves user data by default
+          $uninst = Join-Path $installDir "unins000.exe"
+          $x = Start-Process -FilePath $uninst -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+          if ($x.ExitCode -ne 0) { throw "Uninstall failed with exit code $($x.ExitCode)" }
+          if (Test-Path $installedExe) { throw "Installed EXE still exists after uninstall!" }
+          if (-not (Test-Path $marker)) { throw "User data deleted unexpectedly during silent uninstall!" }
+          Write-Output "CLEAN_RUNNER_INSTALL_UPGRADE_UNINSTALL_OK=True"
+
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
