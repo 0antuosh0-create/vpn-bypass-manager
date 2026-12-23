@@ -1,0 +1,1077 @@
+"""v2rayN adapter managing active RoutingItem in guiNDB.db, binConfigs/config.json, and SystemProxyExceptions."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import sqlite3
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+from vpn_bypass_manager.adapters.base import (
+    VpnClientAdapter,
+    find_running_pids,
+    get_process_start_time,
+    is_pid_elevated_or_inaccessible,
+)
+from vpn_bypass_manager.core.models import (
+    ClientRuleEntry,
+    ClientStatus,
+    ClientSyncResult,
+    DomainRule,
+    DomainVerifyResult,
+    DownloadAppRule,
+    VerificationStage,
+)
+from vpn_bypass_manager.core.registry import atomic_write_json
+
+logger = logging.getLogger("vpn_bypass_manager.adapters.v2rayn")
+
+MANAGED_RULE_ID = "9400000000000000001"
+MANAGED_DOWNLOAD_APPS_RULE_ID = "9400000000000000002"
+MANAGED_BITTORRENT_RULE_ID = "9400000000000000003"
+MANAGED_RULE_REMARKS = {
+    "SBU Direct Bypass",
+    "VPNBypassManager Direct",
+    "VPNBypassManager Downloads Direct",
+    "VPNBypassManager BitTorrent Direct",
+}
+MANAGED_DNS_TAG = "direct-dns-vbm"
+
+
+def _parse_lnk_binary(lnk_path: Path) -> Path | None:
+    """Fast (~1 ms) pure-Python MS-SHLLINK local target reader with zero subprocess overhead."""
+    import struct
+
+    try:
+        data = lnk_path.read_bytes()
+        if len(data) < 76 or struct.unpack_from("<I", data, 0)[0] != 0x4C:
+            return None
+        flags = struct.unpack_from("<I", data, 0x14)[0]
+        offset = 0x4C
+        if flags & 0x01:  # HasLinkTargetIDList
+            if offset + 2 > len(data):
+                return None
+            id_size = struct.unpack_from("<H", data, offset)[0]
+            offset += 2 + id_size
+        if flags & 0x02:  # HasLinkInfo
+            if offset + 28 > len(data):
+                return None
+            li_size, _li_hdr, li_flags = struct.unpack_from("<III", data, offset)
+            if li_flags & 0x01:  # VolumeIDAndLocalBasePath
+                lbp_off = struct.unpack_from("<I", data, offset + 16)[0]
+                start = offset + lbp_off
+                if start < offset + li_size:
+                    end = data.find(b"\x00", start, offset + li_size)
+                    if end > start:
+                        target = data[start:end].decode("mbcs", errors="ignore")
+                        p = Path(target)
+                        if p.exists():
+                            return p.parent
+    except OSError:
+        return None
+    return None
+
+
+def _resolve_lnk_target(lnk_path: Path) -> Path | None:
+    """Resolve a Windows .lnk shortcut via fast binary parser, falling back to safe PowerShell COM."""
+    fast = _parse_lnk_binary(lnk_path)
+    if fast is not None:
+        return fast
+    try:
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        env = os.environ.copy()
+        env["_VBM_LNK_PATH"] = str(lnk_path)
+        cmd = (
+            "$sh = New-Object -ComObject WScript.Shell; "
+            "$s = $sh.CreateShortcut($env:_VBM_LNK_PATH); "
+            "Write-Output $s.TargetPath"
+        )
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", cmd],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            env=env,
+            creationflags=creationflags,
+        )
+        target = res.stdout.strip()
+        if target and Path(target).exists():
+            return Path(target).parent
+    except Exception:
+        pass
+    return None
+
+
+def _discover_v2rayn_dir() -> Path | None:
+    """Locate v2rayN installation folder safely."""
+    candidates: list[Path] = []
+    home = Path.home()
+    for base in [
+        home / "Desktop",
+        home / "Downloads",
+        home / "Documents",
+        Path("C:/v2rayN"),
+        Path("C:/Program Files/v2rayN"),
+    ]:
+        if not base.exists():
+            continue
+        if (base / "v2rayN.exe").exists():
+            candidates.append(base)
+        for lnk in base.glob("*v2rayN*.lnk"):
+            resolved = _resolve_lnk_target(lnk)
+            if resolved:
+                candidates.append(resolved)
+        try:
+            for sub in base.iterdir():
+                if sub.is_dir() and (sub / "v2rayN.exe").exists():
+                    candidates.append(sub)
+                elif sub.is_dir():
+                    for sub2 in sub.glob("v2rayN*"):
+                        if sub2.is_dir() and (sub2 / "v2rayN.exe").exists():
+                            candidates.append(sub2)
+        except OSError:
+            pass
+
+    for c in candidates:
+        if (c / "guiConfigs" / "guiNDB.db").exists():
+            return c
+    return candidates[0] if candidates else None
+
+
+def _rule_token(rule: DomainRule) -> str:
+    prefix = "domain:" if rule.include_subdomains else "full:"
+    return f"{prefix}{rule.domain}"
+
+
+def _exception_tokens(rule: DomainRule) -> list[str]:
+    if rule.include_subdomains:
+        return [rule.domain, f"*.{rule.domain}"]
+    return [rule.domain]
+
+
+def _parse_xray_domain(raw: str, managed_domains: set[str]) -> ClientRuleEntry | None:
+    text = raw.strip()
+    if text.startswith("domain:"):
+        dom = text[7:].strip().lower()
+        return ClientRuleEntry(dom, True, text, is_managed=(dom in managed_domains))
+    if text.startswith("full:"):
+        dom = text[5:].strip().lower()
+        return ClientRuleEntry(dom, False, text, is_managed=(dom in managed_domains))
+    return None
+
+
+def _process_tokens_for_app(app: DownloadAppRule) -> list[str]:
+    """Return Xray process match tokens (bare exe name + forward-slash full path if known)."""
+    tokens: list[str] = [app.exe_name]
+    if app.custom_path:
+        norm_path = app.custom_path.replace("\\", "/")
+        if norm_path not in tokens:
+            tokens.append(norm_path)
+    return tokens
+
+
+def _extract_exe_from_process_token(token: str) -> str:
+    return Path(token.replace("\\", "/")).name.lower()
+
+
+def _has_other_rule_matchers(rule: dict[str, Any]) -> bool:
+    """Return True if a routing rule still matches on fields other than domain."""
+    for key in ("ip", "port", "source", "sourcePort", "process", "protocol", "inboundTag", "user"):
+        val = rule.get(key)
+        if val:
+            return True
+    return False
+
+
+class V2RayNAdapter(VpnClientAdapter):
+    """Modular adapter for v2rayN (Xray / sing-box GUI) supporting domain, process, and BitTorrent routing."""
+
+    client_id = "v2rayn"
+    display_name = "v2rayN"
+    supports_domain_bypass = True
+    supports_process_bypass = True
+
+    def __init__(self, v2rayn_dir: Path | None = None) -> None:
+        self._explicit_dir = v2rayn_dir
+        self._cached_dir: Path | None = None
+
+    @property
+    def base_dir(self) -> Path | None:
+        if self._explicit_dir is not None:
+            return self._explicit_dir
+        # Never permanently cache None or a vanished directory (e.g., remounted drive E:)
+        if self._cached_dir is not None and self._cached_dir.exists():
+            return self._cached_dir
+        self._cached_dir = _discover_v2rayn_dir()
+        return self._cached_dir
+
+    @property
+    def db_path(self) -> Path | None:
+        return (self.base_dir / "guiConfigs" / "guiNDB.db") if self.base_dir else None
+
+    @property
+    def gui_config_path(self) -> Path | None:
+        return (self.base_dir / "guiConfigs" / "guiNConfig.json") if self.base_dir else None
+
+    @property
+    def bin_config_path(self) -> Path | None:
+        return (self.base_dir / "binConfigs" / "config.json") if self.base_dir else None
+
+    @property
+    def xray_exe_path(self) -> Path | None:
+        return (self.base_dir / "bin" / "xray" / "xray.exe") if self.base_dir else None
+
+    def get_backup_targets(self) -> list[tuple[str, Path]]:
+        targets: list[tuple[str, Path]] = []
+        for p in (self.db_path, self.gui_config_path, self.bin_config_path):
+            if p is not None:
+                targets.append((self.client_id, p))
+        return targets
+
+    def _read_gui_config(self) -> dict[str, Any] | None:
+        if not self.gui_config_path or not self.gui_config_path.exists():
+            return None
+        try:
+            with open(self.gui_config_path, "r", encoding="utf-8-sig") as fh:
+                data = json.load(fh)
+            return data if isinstance(data, dict) else None
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            logger.warning("Failed reading v2rayN guiNConfig.json: %s", exc)
+            return None
+
+    def _read_bin_config(self) -> dict[str, Any] | None:
+        if not self.bin_config_path or not self.bin_config_path.exists():
+            return None
+        try:
+            with open(self.bin_config_path, "r", encoding="utf-8-sig") as fh:
+                data = json.load(fh)
+            return data if isinstance(data, dict) else None
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            logger.warning("Failed reading v2rayN binConfigs/config.json: %s", exc)
+            return None
+
+    def _read_active_routing_row(self) -> tuple[str, str, int, list[dict[str, Any]]] | None:
+        if not self.db_path or not self.db_path.exists():
+            return None
+        conn: sqlite3.Connection | None = None
+        try:
+            conn = sqlite3.connect(str(self.db_path), timeout=5.0)
+            row = conn.execute(
+                "SELECT id, remarks, ruleNum, ruleSet FROM RoutingItem WHERE isActive=1 LIMIT 1"
+            ).fetchone()
+            if not row:
+                return None
+            parsed_rules = json.loads(row[3] or "[]")
+            if not isinstance(parsed_rules, list):
+                parsed_rules = []
+            return str(row[0]), str(row[1]), int(row[2] or 0), parsed_rules
+        except (sqlite3.Error, json.JSONDecodeError, ValueError) as exc:
+            logger.warning("Failed reading active RoutingItem from guiNDB.db: %s", exc)
+            return None
+        finally:
+            if conn is not None:
+                conn.close()
+
+    def _is_running_info(
+        self,
+        process_snapshot: dict[str, list[int]] | None = None,
+    ) -> tuple[bool, bool, bool]:
+        """Returns (v2rayn_running, core_running, elevated)."""
+        pids = find_running_pids(
+            ["v2rayN.exe", "xray.exe", "sing-box.exe", "mihomo.exe"],
+            process_snapshot=process_snapshot,
+        )
+        v2_pids = pids.get("v2rayn.exe", [])
+        core_pids = (
+            pids.get("xray.exe", [])
+            + pids.get("sing-box.exe", [])
+            + pids.get("mihomo.exe", [])
+        )
+        elevated = any(is_pid_elevated_or_inaccessible(pid) for pid in v2_pids)
+        return bool(v2_pids), bool(core_pids), elevated
+
+    def read_bypass_programs(self) -> list[str]:
+        """Return executable filenames currently routed direct in active RoutingItem."""
+        row = self._read_active_routing_row()
+        if not row:
+            return []
+        names: list[str] = []
+        for rule in row[3]:
+            if rule.get("OutboundTag") != "direct" or not rule.get("Enabled", True):
+                continue
+            procs = rule.get("Process") or []
+            if isinstance(procs, list):
+                for tok in procs:
+                    exe = _extract_exe_from_process_token(str(tok))
+                    if exe and exe not in names:
+                        names.append(exe)
+        return names
+
+    def has_bittorrent_rule(self) -> bool:
+        """Return True if the active RoutingItem contains an enabled direct BitTorrent rule."""
+        row = self._read_active_routing_row()
+        if not row:
+            return False
+        for rule in row[3]:
+            if rule.get("OutboundTag") != "direct" or not rule.get("Enabled", True):
+                continue
+            protos = [str(p).lower() for p in (rule.get("Protocol") or [])]
+            if "bittorrent" in protos:
+                return True
+        return False
+
+    def _config_newer_than_running_core(
+        self,
+        process_snapshot: dict[str, list[int]] | None = None,
+    ) -> bool:
+        """Return True if binConfigs/config.json was modified after the running xray/sing-box core started."""
+        if not self.bin_config_path or not self.bin_config_path.exists():
+            return False
+        pids = find_running_pids(["xray.exe", "sing-box.exe", "mihomo.exe"], process_snapshot=process_snapshot)
+        core_pids = pids.get("xray.exe", []) + pids.get("sing-box.exe", []) + pids.get("mihomo.exe", [])
+        if not core_pids:
+            return False
+        try:
+            cfg_mtime = self.bin_config_path.stat().st_mtime
+        except OSError:
+            return False
+        start_times = [t for pid in core_pids if (t := get_process_start_time(pid)) is not None]
+        if not start_times:
+            return False
+        # 2-second tolerance accounts for core writing/reading config right at launch
+        return cfg_mtime > (max(start_times) + 2.0)
+
+    def get_status(
+        self,
+        managed_domains: set[str] | None = None,
+        process_snapshot: dict[str, list[int]] | None = None,
+    ) -> ClientStatus:
+        managed = managed_domains or set()
+        installed = bool(self.db_path and self.db_path.exists() and self.gui_config_path and self.gui_config_path.exists())
+        v2_running, core_running, elevated = self._is_running_info(process_snapshot=process_snapshot)
+        gui_cfg = self._read_gui_config()
+        active_row = self._read_active_routing_row()
+
+        active_mode = ""
+        connected = False
+        profile_name = ""
+        warnings: list[str] = []
+        notes = ""
+        restart_required = False
+
+        if gui_cfg:
+            sys_proxy_type = int(gui_cfg.get("SystemProxyItem", {}).get("SysProxyType", 0) or 0)
+            tun_on = bool(gui_cfg.get("TunModeItem", {}).get("EnableTun", False))
+            if tun_on:
+                active_mode = "TUN"
+            elif sys_proxy_type == 1:
+                active_mode = "System Proxy"
+            else:
+                active_mode = "SOCKS/Manual"
+            connected = core_running and (tun_on or sys_proxy_type == 1)
+
+        entries: list[ClientRuleEntry] = []
+        if active_row:
+            profile_name = active_row[1]
+            for rule in active_row[3]:
+                if rule.get("OutboundTag") != "direct" or not rule.get("Enabled", True):
+                    continue
+                for d in rule.get("Domain") or []:
+                    parsed = _parse_xray_domain(str(d), managed)
+                    if parsed:
+                        entries.append(parsed)
+        elif installed:
+            warnings.append("هیچ پروفایل مسیریابی فعالی (isActive=1) در v2rayN انتخاب نشده است.")
+
+        managed_count = sum(1 for e in entries if e.is_managed)
+
+        in_sync = False
+        if installed:
+            db_domains = {e.domain for e in entries}
+            in_sync = managed.issubset(db_domains)
+            if v2_running and self.bin_config_path and self.bin_config_path.exists():
+                bin_cfg = self._read_bin_config()
+                if bin_cfg is None:
+                    warnings.append("فایل binConfigs/config.json در v2rayN قابل خواندن نیست.")
+                else:
+                    bin_domains: set[str] = set()
+                    for r in bin_cfg.get("routing", {}).get("rules", []):
+                        if r.get("outboundTag") == "direct":
+                            for d in r.get("domain", []):
+                                parsed = _parse_xray_domain(str(d), managed)
+                                if parsed:
+                                    bin_domains.add(parsed.domain)
+                    if not managed.issubset(bin_domains):
+                        restart_required = True
+                        warnings.append(
+                            "پایگاه داده v2rayN به‌روز شده است، اما برنامه در حال اجراست و برای بارگذاری قوانین جدید نیاز به راه‌اندازی مجدد دارد."
+                        )
+                if not restart_required and self._config_newer_than_running_core(process_snapshot=process_snapshot):
+                    restart_required = True
+                    warnings.append(
+                        "تنظیمات v2rayN پس از شروع هسته فعلی تغییر کرده‌اند (مثلاً قوانین دانلود یا BitTorrent)؛ برای اعمال زنده نیاز به راه‌اندازی مجدد است."
+                    )
+
+            if v2_running:
+                if elevated:
+                    notes = "v2rayN با دسترسی Administrator در حال اجراست؛ تغییرات guiNDB.db ذخیره می‌شوند اما برای اعمال نهایی باید v2rayN را دستی ببندید و دوباره باز کنید."
+                else:
+                    notes = "v2rayN در حال اجراست؛ برای جلوگیری از بازنویسی تنظیمات در حافظه، استثناهای System Proxy پس از بستن برنامه کامل می‌شوند."
+            else:
+                notes = "v2rayN بسته است؛ همه فایل‌های مسیریابی و استثناها به‌صورت امن همگام‌سازی می‌شوند."
+        else:
+            notes = "v2rayN در مسیر پیش‌فرض یافت نشد."
+
+        return ClientStatus(
+            client_id=self.client_id,
+            display_name=self.display_name,
+            installed=installed,
+            running=v2_running or core_running,
+            connected=connected,
+            supports_domain_bypass=True,
+            supports_process_bypass=True,
+            active_mode=active_mode,
+            install_path=str(self.base_dir) if self.base_dir else "",
+            config_path=str(self.db_path) if self.db_path else "",
+            active_profile_name=profile_name,
+            managed_rule_count=managed_count,
+            total_direct_rule_count=len(entries),
+            in_sync=in_sync,
+            restart_required=restart_required,
+            elevated=elevated,
+            warnings=warnings,
+            notes=notes,
+        )
+
+    def read_rules(self, managed_domains: set[str] | None = None) -> list[ClientRuleEntry]:
+        managed = managed_domains or set()
+        row = self._read_active_routing_row()
+        if not row:
+            return []
+        results: list[ClientRuleEntry] = []
+        for rule in row[3]:
+            if rule.get("OutboundTag") != "direct" or not rule.get("Enabled", True):
+                continue
+            for d in rule.get("Domain") or []:
+                parsed = _parse_xray_domain(str(d), managed)
+                if parsed:
+                    results.append(parsed)
+        return results
+
+    def validate_xray_config(self, config_data: dict[str, Any]) -> tuple[bool, str]:
+        """Validate a generated Xray config using xray.exe run -test if available."""
+        if not self.xray_exe_path or not self.xray_exe_path.exists() or not self.base_dir:
+            return (True, "xray.exe یافت نشد؛ اعتبارسنجی JSON انجام شد.")
+
+        fd, tmp_name = tempfile.mkstemp(suffix=".json")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(config_data, fh, indent=2, ensure_ascii=False)
+            env = os.environ.copy()
+            env["XRAY_LOCATION_ASSET"] = str(self.base_dir / "bin")
+            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            res = subprocess.run(
+                [str(self.xray_exe_path), "run", "-test", "-c", tmp_name],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                env=env,
+                creationflags=creationflags,
+            )
+            if res.returncode == 0:
+                return (True, "Configuration OK")
+            return (False, (res.stdout + "\n" + res.stderr).strip())
+        except Exception as exc:
+            return (False, str(exc))
+        finally:
+            try:
+                if os.path.exists(tmp_name):
+                    os.unlink(tmp_name)
+            except OSError:
+                pass
+
+    def _build_updated_bin_config(
+        self,
+        bin_cfg: dict[str, Any],
+        desired_tokens: list[str],
+        tokens_to_remove: set[str],
+        desired_process_tokens: list[str],
+        apps_to_remove: set[str],
+        route_bittorrent_direct: bool,
+        previously_managed_bittorrent: bool,
+    ) -> dict[str, Any]:
+        """Build updated binConfigs/config.json in memory (validating DNS + routing cleanly)."""
+        updated = json.loads(json.dumps(bin_cfg))  # deep copy
+        dns_obj = updated.setdefault("dns", {})
+        dns_servers = dns_obj.setdefault("servers", [])
+
+        # FIX DNS LEAK: Strip managed/removed domains from ALL direct-dns-* servers, not only direct-dns-vbm!
+        cleaned_dns_servers: list[Any] = []
+        removed_dns_tags: set[str] = set()
+        for srv in dns_servers:
+            if not isinstance(srv, dict):
+                cleaned_dns_servers.append(srv)
+                continue
+            tag = str(srv.get("tag") or "")
+            if tag in (MANAGED_DNS_TAG, "direct-dns-sbu"):
+                removed_dns_tags.add(tag)
+                continue
+            if tag.startswith("direct-dns-") and isinstance(srv.get("domains"), list):
+                kept_doms = [
+                    d for d in srv["domains"]
+                    if not (
+                        (p := _parse_xray_domain(str(d), tokens_to_remove))
+                        and p.domain in tokens_to_remove
+                    )
+                ]
+                if not kept_doms:
+                    removed_dns_tags.add(tag)
+                    continue
+                srv = dict(srv)
+                srv["domains"] = kept_doms
+            cleaned_dns_servers.append(srv)
+
+        if desired_tokens:
+            direct_dns_addr = "119.29.29.29"
+            gui_cfg = self._read_gui_config()
+            if gui_cfg:
+                direct_dns_addr = gui_cfg.get("SimpleDNSItem", {}).get("DirectDNS") or direct_dns_addr
+            cleaned_dns_servers.insert(
+                1 if cleaned_dns_servers else 0,
+                {
+                    "address": direct_dns_addr,
+                    "domains": desired_tokens,
+                    "skipFallback": True,
+                    "tag": MANAGED_DNS_TAG,
+                },
+            )
+        dns_obj["servers"] = cleaned_dns_servers
+
+        # Update routing rules cleanly without deleting combined ip/port/process rules
+        r_rules = updated.setdefault("routing", {}).setdefault("rules", [])
+        new_r_rules: list[dict[str, Any]] = []
+        dns_rule_updated = False
+        for r in r_rules:
+            r_copy = dict(r)
+            if r_copy.get("outboundTag") == "direct" and not r_copy.get("inboundTag"):
+                # Clean managed domains
+                if isinstance(r_copy.get("domain"), list):
+                    kept = [
+                        d for d in r_copy["domain"]
+                        if not (
+                            (p := _parse_xray_domain(str(d), tokens_to_remove))
+                            and p.domain in tokens_to_remove
+                        )
+                    ]
+                    if kept:
+                        r_copy["domain"] = kept
+                    else:
+                        r_copy.pop("domain", None)
+                # Clean managed process tokens
+                if isinstance(r_copy.get("process"), list) and apps_to_remove:
+                    kept_p = [
+                        p for p in r_copy["process"]
+                        if _extract_exe_from_process_token(str(p)) not in apps_to_remove
+                    ]
+                    if kept_p:
+                        r_copy["process"] = kept_p
+                    else:
+                        r_copy.pop("process", None)
+                # Clean previously managed standalone bittorrent direct rule
+                if (
+                    previously_managed_bittorrent
+                    and r_copy.get("protocol") == ["bittorrent"]
+                    and not r_copy.get("domain")
+                    and not r_copy.get("ip")
+                    and not r_copy.get("port")
+                    and not r_copy.get("process")
+                ):
+                    continue
+                if not r_copy.get("domain") and not _has_other_rule_matchers(r_copy):
+                    continue
+
+            if r_copy.get("outboundTag") == "direct" and isinstance(r_copy.get("inboundTag"), list):
+                new_tags = [
+                    t for t in r_copy["inboundTag"]
+                    if t not in removed_dns_tags and t not in (MANAGED_DNS_TAG, "direct-dns-sbu")
+                ]
+                if desired_tokens and MANAGED_DNS_TAG not in new_tags:
+                    new_tags.append(MANAGED_DNS_TAG)
+                    dns_rule_updated = True
+                if not new_tags:
+                    continue
+                r_copy["inboundTag"] = new_tags
+            new_r_rules.append(r_copy)
+
+        # Find insertion anchor: before catch-all 0-65535 proxy rule
+        def _proxy_idx(rules: list[dict[str, Any]]) -> int:
+            for idx, r in enumerate(rules):
+                if r.get("port") == "0-65535" and r.get("outboundTag") == "proxy":
+                    return idx
+            return len(rules)
+
+        # Ensure Xray routes our direct-dns-vbm queries directly even if template lacked an inboundTag rule
+        if desired_tokens and not dns_rule_updated:
+            new_r_rules.insert(
+                0,
+                {
+                    "type": "field",
+                    "inboundTag": [MANAGED_DNS_TAG],
+                    "outboundTag": "direct",
+                },
+            )
+
+        # Insert download-manager process rule (TCP + UDP) BEFORE port 443 UDP block so direct QUIC also works
+        if desired_process_tokens:
+            proc_ins = _proxy_idx(new_r_rules)
+            for idx, r in enumerate(new_r_rules):
+                if (
+                    r.get("outboundTag") == "block"
+                    and str(r.get("port")) == "443"
+                    and str(r.get("network")).lower() == "udp"
+                ):
+                    proc_ins = idx
+                    break
+            new_r_rules.insert(
+                proc_ins,
+                {
+                    "type": "field",
+                    "outboundTag": "direct",
+                    "network": "tcp,udp",
+                    "process": desired_process_tokens,
+                },
+            )
+
+        if route_bittorrent_direct:
+            new_r_rules.insert(
+                _proxy_idx(new_r_rules),
+                {
+                    "type": "field",
+                    "outboundTag": "direct",
+                    "protocol": ["bittorrent"],
+                },
+            )
+
+        if desired_tokens:
+            new_r_rules.insert(
+                _proxy_idx(new_r_rules),
+                {
+                    "type": "field",
+                    "outboundTag": "direct",
+                    "domain": desired_tokens,
+                },
+            )
+
+        updated["routing"]["rules"] = new_r_rules
+        return updated
+
+    def apply_rules(
+        self,
+        enabled_rules: list[DomainRule],
+        previously_managed: set[str],
+        download_apps: list[DownloadAppRule] | None = None,
+        previously_managed_apps: set[str] | None = None,
+        route_bittorrent_direct: bool = False,
+        previously_managed_bittorrent: bool = False,
+    ) -> ClientSyncResult:
+        if not self.db_path or not self.db_path.exists():
+            return ClientSyncResult(
+                client_id=self.client_id,
+                display_name=self.display_name,
+                success=False,
+                skipped=True,
+                message="پایگاه داده v2rayN یافت نشد.",
+            )
+
+        active_row = self._read_active_routing_row()
+        if not active_row:
+            return ClientSyncResult(
+                client_id=self.client_id,
+                display_name=self.display_name,
+                success=False,
+                message="پروفایل مسیریابی فعال در v2rayN یافت نشد؛ به پروفایل‌های غیرفعال دست زده نشد.",
+            )
+
+        row_id, row_remarks, _, rules_list = active_row
+        desired_tokens = [_rule_token(r) for r in enabled_rules]
+        desired_domains = {r.domain for r in enabled_rules}
+        tokens_to_remove = previously_managed | desired_domains
+
+        desired_apps = download_apps or []
+        desired_process_tokens: list[str] = []
+        for app in desired_apps:
+            for tok in _process_tokens_for_app(app):
+                if tok not in desired_process_tokens:
+                    desired_process_tokens.append(tok)
+        apps_to_remove = {x.lower() for x in (previously_managed_apps or set())} | {
+            a.exe_name.lower() for a in desired_apps
+        }
+
+        # Step 1: Validate binConfigs/config.json FIRST before committing guiNDB.db!
+        validated_bin_cfg: dict[str, Any] | None = None
+        if self.bin_config_path and self.bin_config_path.exists():
+            bin_cfg = self._read_bin_config()
+            if bin_cfg is None:
+                return ClientSyncResult(
+                    client_id=self.client_id,
+                    display_name=self.display_name,
+                    success=False,
+                    message="خواندن فایل binConfigs/config.json ناموفق بود؛ تغییری در پایگاه داده اعمال نشد.",
+                )
+            validated_bin_cfg = self._build_updated_bin_config(
+                bin_cfg=bin_cfg,
+                desired_tokens=desired_tokens,
+                tokens_to_remove=tokens_to_remove,
+                desired_process_tokens=desired_process_tokens,
+                apps_to_remove=apps_to_remove,
+                route_bittorrent_direct=route_bittorrent_direct,
+                previously_managed_bittorrent=previously_managed_bittorrent,
+            )
+            ok_test, err_test = self.validate_xray_config(validated_bin_cfg)
+            if not ok_test:
+                return ClientSyncResult(
+                    client_id=self.client_id,
+                    display_name=self.display_name,
+                    success=False,
+                    message=f"اعتبارسنجی پیکربندی Xray ناموفق بود: {err_test}",
+                )
+
+        # Step 2: Build cleaned active RoutingItem rules
+        cleaned_rules: list[dict[str, Any]] = []
+        for rule in rules_list:
+            if (
+                rule.get("Id") in (MANAGED_RULE_ID, MANAGED_DOWNLOAD_APPS_RULE_ID, MANAGED_BITTORRENT_RULE_ID)
+                or rule.get("Remarks") in MANAGED_RULE_REMARKS
+            ):
+                continue
+            r_copy = dict(rule)
+            if r_copy.get("OutboundTag") == "direct":
+                if isinstance(r_copy.get("Domain"), list):
+                    kept = [
+                        d for d in r_copy["Domain"]
+                        if not (
+                            (p := _parse_xray_domain(str(d), tokens_to_remove))
+                            and p.domain in tokens_to_remove
+                        )
+                    ]
+                    if kept:
+                        r_copy["Domain"] = kept
+                    else:
+                        r_copy.pop("Domain", None)
+                if isinstance(r_copy.get("Process"), list) and apps_to_remove:
+                    kept_p = [
+                        p for p in r_copy["Process"]
+                        if _extract_exe_from_process_token(str(p)) not in apps_to_remove
+                    ]
+                    if kept_p:
+                        r_copy["Process"] = kept_p
+                    else:
+                        r_copy.pop("Process", None)
+                if (
+                    not r_copy.get("Domain")
+                    and not r_copy.get("Ip")
+                    and not r_copy.get("Port")
+                    and not r_copy.get("Process")
+                    and not r_copy.get("Protocol")
+                ):
+                    continue
+            cleaned_rules.append(r_copy)
+
+        def _catchall_idx(items: list[dict[str, Any]]) -> int:
+            for idx, r in enumerate(items):
+                if r.get("Port") == "0-65535" and r.get("OutboundTag") == "proxy":
+                    return idx
+            return len(items)
+
+        if desired_process_tokens:
+            proc_idx = _catchall_idx(cleaned_rules)
+            for idx, r in enumerate(cleaned_rules):
+                if (
+                    r.get("OutboundTag") == "block"
+                    and str(r.get("Port")) == "443"
+                    and str(r.get("Network")).lower() == "udp"
+                ):
+                    proc_idx = idx
+                    break
+            cleaned_rules.insert(
+                proc_idx,
+                {
+                    "Id": MANAGED_DOWNLOAD_APPS_RULE_ID,
+                    "OutboundTag": "direct",
+                    "Network": "tcp,udp",
+                    "Process": desired_process_tokens,
+                    "Enabled": True,
+                    "Remarks": "VPNBypassManager Downloads Direct",
+                },
+            )
+
+        if route_bittorrent_direct:
+            cleaned_rules.insert(
+                _catchall_idx(cleaned_rules),
+                {
+                    "Id": MANAGED_BITTORRENT_RULE_ID,
+                    "OutboundTag": "direct",
+                    "Protocol": ["bittorrent"],
+                    "Enabled": True,
+                    "Remarks": "VPNBypassManager BitTorrent Direct",
+                },
+            )
+
+        if desired_tokens:
+            cleaned_rules.insert(
+                _catchall_idx(cleaned_rules),
+                {
+                    "Id": MANAGED_RULE_ID,
+                    "OutboundTag": "direct",
+                    "Domain": desired_tokens,
+                    "Enabled": True,
+                    "Remarks": "VPNBypassManager Direct",
+                },
+            )
+
+        # Step 3: Commit active RoutingItem in SQLite inside a transaction
+        conn: sqlite3.Connection | None = None
+        try:
+            conn = sqlite3.connect(str(self.db_path), timeout=5.0)
+            with conn:
+                conn.execute(
+                    "UPDATE RoutingItem SET ruleSet=?, ruleNum=? WHERE id=?",
+                    (json.dumps(cleaned_rules, ensure_ascii=False), len(cleaned_rules), row_id),
+                )
+        except sqlite3.Error as exc:
+            return ClientSyncResult(
+                client_id=self.client_id,
+                display_name=self.display_name,
+                success=False,
+                message=f"خطا در نوشتن پایگاه داده guiNDB.db (ممکن است قفل باشد): {exc}",
+            )
+        finally:
+            if conn is not None:
+                conn.close()
+
+        modified_files = [str(self.db_path)]
+        warnings: list[str] = []
+
+        if validated_bin_cfg is not None and self.bin_config_path is not None:
+            try:
+                atomic_write_json(self.bin_config_path, validated_bin_cfg)
+            except OSError as exc:
+                return ClientSyncResult(
+                    client_id=self.client_id,
+                    display_name=self.display_name,
+                    success=False,
+                    message=f"نوشتن فایل binConfigs/config.json ناموفق بود: {exc}",
+                )
+            modified_files.append(str(self.bin_config_path))
+
+        # Warn honestly if TUN mode is off while download process rules are active
+        gui_cfg = self._read_gui_config()
+        tun_on = bool(gui_cfg.get("TunModeItem", {}).get("EnableTun", False)) if gui_cfg else False
+        if desired_apps and not tun_on:
+            warnings.append(
+                "حالت TUN در v2rayN غیرفعال است؛ قوانین فرآیندی دانلود منیجرها (TCP/UDP) فقط در حالت TUN عمل می‌کنند."
+            )
+
+        # Protect in-memory guiNConfig.json when v2rayN is actively running!
+        v2_running, _, elevated = self._is_running_info()
+        restart_required = False
+        if v2_running:
+            restart_required = True
+            if elevated:
+                warnings.append(
+                    "v2rayN با دسترسی Administrator باز است. برای جلوگیری از بازنویسی تنظیمات در حافظه، فایل guiNConfig.json تغییر داده نشد؛ لطفاً پس از بستن v2rayN یک‌بار همگام‌سازی را بزنید یا برنامه را با دسترسی مدیر باز کنید."
+                )
+            else:
+                warnings.append(
+                    "v2rayN در حال اجراست؛ قانون در پایگاه داده ذخیره شد اما برای اعمال در حافظه برنامه و بروزرسانی استثناهای System Proxy نیاز به راه‌اندازی مجدد v2rayN است."
+                )
+            msg = f"پروفایل فعال ({row_remarks}) در guiNDB.db به‌روز شد؛ برای اعمال کامل، v2rayN را مجدداً راه‌اندازی کنید."
+        else:
+            self._update_system_proxy_exceptions(enabled_rules, tokens_to_remove)
+            if self.gui_config_path:
+                modified_files.append(str(self.gui_config_path))
+            msg = f"قوانین در پروفایل فعال ({row_remarks}) و SystemProxyExceptions ذخیره شدند."
+
+        logger.info(
+            "v2rayN synced %d domain rules, %d download apps, bt_direct=%s (v2_running=%s, elevated=%s)",
+            len(enabled_rules),
+            len(desired_apps),
+            route_bittorrent_direct,
+            v2_running,
+            elevated,
+        )
+        return ClientSyncResult(
+            client_id=self.client_id,
+            display_name=self.display_name,
+            success=True,
+            restart_required=restart_required,
+            message=msg,
+            warnings=warnings,
+            modified_files=modified_files,
+        )
+
+    def _update_system_proxy_exceptions(
+        self,
+        enabled_rules: list[DomainRule],
+        domains_to_clean: set[str],
+    ) -> None:
+        if not self.gui_config_path or not self.gui_config_path.exists():
+            return
+        gui_cfg = self._read_gui_config()
+        if not gui_cfg:
+            return
+
+        sys_item = gui_cfg.setdefault("SystemProxyItem", {})
+        raw_exc = str(sys_item.get("SystemProxyExceptions") or "")
+        items = [x.strip() for x in raw_exc.split(";") if x.strip()]
+
+        cleaned: list[str] = []
+        for entry in items:
+            bare = entry[2:] if entry.startswith("*.") else entry
+            if bare.lower() in domains_to_clean:
+                continue
+            if entry not in cleaned:
+                cleaned.append(entry)
+
+        for rule in enabled_rules:
+            for tok in _exception_tokens(rule):
+                if tok not in cleaned:
+                    cleaned.append(tok)
+
+        sys_item["SystemProxyExceptions"] = ";".join(cleaned)
+        atomic_write_json(self.gui_config_path, gui_cfg)
+
+    def verify_domain(
+        self,
+        rule: DomainRule,
+        check_live_route: bool = False,
+    ) -> DomainVerifyResult:
+        row = self._read_active_routing_row()
+        if not row:
+            return DomainVerifyResult(
+                domain=rule.domain,
+                client_id=self.client_id,
+                stage=VerificationStage.FAILED,
+                summary="پروفایل فعال در guiNDB.db یافت نشد.",
+            )
+
+        expected = _rule_token(rule)
+        expected_lower = expected.lower()
+        db_has_rule = False
+        for r in row[3]:
+            if r.get("OutboundTag") == "direct" and r.get("Enabled", True):
+                for tok in r.get("Domain") or []:
+                    if str(tok).strip().lower() == expected_lower:
+                        db_has_rule = True
+                        break
+            if db_has_rule:
+                break
+
+        if not db_has_rule:
+            return DomainVerifyResult(
+                domain=rule.domain,
+                client_id=self.client_id,
+                stage=VerificationStage.FAILED if rule.enabled else VerificationStage.NOT_CHECKED,
+                saved_in_config=False,
+                summary="قانون در پروفایل فعال v2rayN ثبت نشده است.",
+            )
+
+        expected_tok = _rule_token(rule)
+        expected_tok_low = expected_tok.lower()
+        v2_running, core_running, _ = self._is_running_info()
+        bin_has_rule = False
+        bin_cfg = self._read_bin_config()
+        if bin_cfg is not None:
+            for r in bin_cfg.get("routing", {}).get("rules", []):
+                if r.get("outboundTag") == "direct":
+                    if any(str(tok).strip().lower() == expected_tok_low for tok in (r.get("domain") or [])):
+                        bin_has_rule = True
+                        break
+
+        if not bin_has_rule:
+            return DomainVerifyResult(
+                domain=rule.domain,
+                client_id=self.client_id,
+                stage=VerificationStage.SAVED_ONLY,
+                saved_in_config=True,
+                loaded_by_client=False,
+                summary="در guiNDB.db ذخیره شده، اما در binConfigs/config.json اعمال نشده است.",
+            )
+
+        if v2_running and not core_running:
+            return DomainVerifyResult(
+                domain=rule.domain,
+                client_id=self.client_id,
+                stage=VerificationStage.SAVED_ONLY,
+                saved_in_config=True,
+                loaded_by_client=False,
+                summary="در پیکربندی ذخیره شده است؛ هسته Xray در حال اجرا نیست.",
+            )
+
+        if v2_running:
+            return DomainVerifyResult(
+                domain=rule.domain,
+                client_id=self.client_id,
+                stage=VerificationStage.SAVED_ONLY,
+                saved_in_config=True,
+                loaded_by_client=None,
+                summary="در guiNDB.db و binConfigs ذخیره شده؛ برای بارگذاری در نسخه در حال اجرای v2rayN نیاز به راه‌اندازی مجدد است.",
+            )
+
+        return DomainVerifyResult(
+            domain=rule.domain,
+            client_id=self.client_id,
+            stage=VerificationStage.LOADED_BY_CLIENT,
+            saved_in_config=True,
+            loaded_by_client=True,
+            summary="قانون در v2rayN ذخیره و پیکربندی Xray معتبر است.",
+        )
+
+    def can_restart_safely(self) -> tuple[bool, str]:
+        from vpn_bypass_manager.adapters.elevation import is_current_process_admin
+
+        v2_running, _, elevated = self._is_running_info()
+        if not v2_running:
+            if self.base_dir and (self.base_dir / "v2rayN.exe").exists():
+                return (True, "v2rayN آماده اجراست.")
+            return (False, "فایل اجرایی v2rayN.exe یافت نشد.")
+        if elevated and not is_current_process_admin():
+            return (
+                True,
+                "v2rayN با دسترسی Administrator در حال اجراست. با تأیید شما، پنجره رسمی UAC ویندوز برای راه‌اندازی مجدد امن باز می‌شود.",
+            )
+        return (True, "v2rayN را می‌توان با تأیید شما بست و دوباره اجرا کرد.")
+
+    def restart_client(self, pending_exceptions: dict | None = None) -> tuple[bool, str]:
+        from vpn_bypass_manager.adapters.elevation import (
+            is_current_process_admin,
+            launch_elevated_v2rayn_restart,
+            restart_v2rayn_elevated_worker,
+        )
+        from vpn_bypass_manager.core.registry import atomic_write_json
+
+        if not self.base_dir or not (self.base_dir / "v2rayN.exe").exists():
+            return (False, "فایل اجرایی v2rayN.exe یافت نشد.")
+        v2_running, _, elevated = self._is_running_info()
+        if v2_running and elevated and not is_current_process_admin():
+            return launch_elevated_v2rayn_restart(
+                self.base_dir, pending_exceptions=pending_exceptions
+            )
+        if pending_exceptions is not None:
+            fd, tmp_exc = tempfile.mkstemp(prefix="vbm_exc_", suffix=".json")
+            os.close(fd)
+            exc_path = Path(tmp_exc)
+            try:
+                atomic_write_json(exc_path, pending_exceptions)
+                return restart_v2rayn_elevated_worker(self.base_dir, exceptions_file=exc_path)
+            finally:
+                try:
+                    exc_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        return restart_v2rayn_elevated_worker(self.base_dir)

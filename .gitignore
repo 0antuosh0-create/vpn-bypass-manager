@@ -1,0 +1,47 @@
+# Build & packaging outputs
+build/
+dist/
+dist-*/
+installer_output/
+*.egg-info/
+*.spec.bak
+
+# Python cache & tests
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local user data, VPN configs, logs & backups (never commit!)
+registry.json
+registry*.json
+pending_op.json
+backups/
+logs/
+*.log
+*.db
+*.db-shm
+*.db-wal
+*.bak
+*.tmp
+*.token
+local-api.token
+guiNConfig.json
+vbm-diagnostic-report*.json
+
+# Local machine launch wrappers (may contain absolute user paths)
+launch_vpn_bypass_manager.bat
+launch_vpn_bypass_manager.vbs
+
+# Screenshots / temporary artifacts
+screenshots/
+*.png.tmp
+
+# OS / Editor files
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store

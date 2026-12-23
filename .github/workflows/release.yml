@@ -1,0 +1,104 @@
+name: Release Windows Build
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller pytest
+          pip install -e . --no-build-isolation --no-deps
+
+      - name: Run automated tests (offscreen)
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -v
+
+      - name: Generate app icon
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python scripts/generate_app_icon.py
+
+      - name: Build standalone Windows executable
+        shell: pwsh
+        run: pyinstaller VPNBypassManager.spec --noconfirm --clean
+
+      - name: Smoke-test packaged executable
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $exe = "dist\VPNBypassManager\VPNBypassManager.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList "--smoke-check" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Smoke check failed with exit code $($p.ExitCode)" }
+
+      - name: Ensure Inno Setup 6 is installed
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            winget install --id JRSoftware.InnoSetup --silent --accept-package-agreements --accept-source-agreements
+          }
+
+      - name: Compile Inno Setup installer and portable ZIP
+        shell: pwsh
+        run: |
+          $ver = if ($env:GITHUB_REF_NAME -match '^v(.+)$') { $matches[1] } else { "1.0.0" }
+          New-Item -ItemType Directory -Force -Path installer_output | Out-Null
+
+          $iscc = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { throw "ISCC.exe not found" }
+
+          & $iscc "/DMyAppVersion=$ver" "installer\VPNBypassManager.iss"
+
+          $zipPath = "installer_output\VPNBypassManager-Portable-$ver.zip"
+          Compress-Archive -Path "dist\VPNBypassManager\*" -DestinationPath $zipPath -Force
+
+          Get-ChildItem installer_output -File | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$hash  $($_.Name)"
+          } | Set-Content -Path "installer_output\SHA256SUMS.txt" -Encoding UTF8
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release-artifacts
+          path: installer_output/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v3
+        with:
+          generate_release_notes: true
+          files: |
+            installer_output/VPNBypassManager-Setup-*.exe
+            installer_output/VPNBypassManager-Portable-*.zip
+            installer_output/SHA256SUMS.txt
