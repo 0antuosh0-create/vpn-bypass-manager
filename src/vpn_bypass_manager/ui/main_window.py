@@ -639,14 +639,32 @@ class MainWindow(QMainWindow):
             return
         super().closeEvent(event)
 
+    def prepare_shutdown(self) -> None:
+        """Stop timers and prevent new background workers from spawning before teardown."""
+        self._closing = True
+        self._refresh_pending = False
+        self._sync_queue.clear()
+        if hasattr(self, "_traffic_timer"):
+            self._traffic_timer.stop()
+
     def wait_for_workers(self, timeout_ms: int = 5000) -> None:
         """Wait for active background threads to finish cleanly."""
-        for worker in list(self._active_jobs):
-            try:
-                if worker.isRunning():
+        deadline_loops = 3
+        for _ in range(deadline_loops):
+            running = []
+            for worker in list(self._active_jobs):
+                try:
+                    if worker.isRunning():
+                        running.append(worker)
+                except RuntimeError:
+                    self._active_jobs.discard(worker)
+            if not running:
+                break
+            for worker in running:
+                try:
                     worker.wait(timeout_ms)
-            except RuntimeError:
-                pass
+                except RuntimeError:
+                    pass
 
     def _on_settings_saved(self) -> None:
         self.sync_engine.refresh_adapters()
@@ -723,8 +741,12 @@ class MainWindow(QMainWindow):
             return
         self._net_worker = _NetSummaryWorker()
         self._net_worker.finished_summary.connect(self._on_net_summary)
-        self._net_worker.finished_metadata.connect(self.traffic_monitor.set_adapter_metadata)
+        self._net_worker.finished_metadata.connect(self._on_adapter_metadata)
         self._start_job(self._net_worker)
+
+    def _on_adapter_metadata(self, meta: dict) -> None:
+        self.traffic_monitor.set_adapter_metadata(meta)
+        self.overview_page.set_adapter_metadata(meta)
 
     def _on_net_summary(self, summary: dict) -> None:
         self.overview_page.set_network_summary(summary)
@@ -823,11 +845,18 @@ class MainWindow(QMainWindow):
         QMessageBox.warning(self, "خطا در بررسی کلاینت‌ها", reason)
 
     def _on_refresh_thread_done(self) -> None:
+        if self._closing:
+            self._refresh_pending = False
+            return
         if self._refresh_pending:
             self._refresh_pending = False
             self.refresh_all()
 
     def _apply_statuses(self, statuses: list[ClientStatus]) -> None:
+        prev_conn = {s.client_id: s.connected for s in self._last_statuses}
+        cur_conn = {s.client_id: s.connected for s in statuses}
+        if prev_conn != cur_conn:
+            self.traffic_monitor.invalidate_stats_cache()
         self._last_statuses = statuses
         self._update_topbar(statuses)
         self.overview_page.refresh(statuses, drifts=self._last_drifts)
@@ -946,6 +975,11 @@ class MainWindow(QMainWindow):
             notices.append(f"{prefix} {r.display_name}{ver_tag}: {r.message}")
             for w in r.warnings:
                 notices.append(f"  - هشدار: {w}")
+
+        if self._closing:
+            self._sync_queue.clear()
+            self._set_sync_busy(False)
+            return
 
         if self._sync_queue:
             queued = self._sync_queue

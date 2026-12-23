@@ -212,6 +212,7 @@ def _parse_ipconfig_dns_and_routes() -> dict[str, object] | None:
     _flush_adapter()
 
     ipv4_defaults: list[str] = []
+    ipv4_gateways: list[dict[str, str]] = []
     split_v4_masks = {
         ("0.0.0.0", "0.0.0.0"): "0.0.0.0/0",
         ("0.0.0.0", "128.0.0.0"): "0.0.0.0/1",
@@ -222,11 +223,15 @@ def _parse_ipconfig_dns_and_routes() -> dict[str, object] | None:
         if len(parts) >= 4:
             prefix = split_v4_masks.get((parts[0], parts[1]))
             if prefix:
+                gw = parts[2]
                 iface_ip = parts[3]
                 alias = ip_to_alias.get(iface_ip, iface_ip)
                 entry = f"{alias} ({prefix})"
                 if entry not in ipv4_defaults:
                     ipv4_defaults.append(entry)
+                gw_row = {"alias": alias, "prefix": prefix, "gateway": gw, "interface_ip": iface_ip}
+                if gw_row not in ipv4_gateways:
+                    ipv4_gateways.append(gw_row)
 
     v6_prefixes = ("::/0", "::/1", "8000::/1")
     has_ipv6_default = any(
@@ -239,6 +244,7 @@ def _parse_ipconfig_dns_and_routes() -> dict[str, object] | None:
         "dns_servers": dns_rows,
         "has_ipv6_default_route": has_ipv6_default,
         "ipv4_default_interfaces": ipv4_defaults,
+        "ipv4_gateways": ipv4_gateways,
     }
 
 

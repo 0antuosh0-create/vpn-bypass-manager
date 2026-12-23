@@ -285,6 +285,12 @@ class TrafficMonitor:
         with self._lock:
             self._adapter_meta = dict(metadata)
 
+    def invalidate_stats_cache(self) -> None:
+        """Force immediate refresh of psutil.net_if_stats() on the next sample (e.g. VPN reconnect)."""
+        with self._lock:
+            self._if_stats_time = 0.0
+            self._if_stats_cache.clear()
+
     def _get_if_up_map(self, now: float, snap_keys: set[str]) -> dict[str, bool]:
         if (
             self._if_stats_cache

@@ -17,7 +17,8 @@ from PySide6.QtWidgets import (
 
 from vpn_bypass_manager.core.models import ClientDriftInfo, ClientStatus
 from vpn_bypass_manager.core.registry import DomainRegistry
-from vpn_bypass_manager.core.traffic_monitor import TrafficSample
+from vpn_bypass_manager.core.topology import build_topology_snapshot
+from vpn_bypass_manager.core.traffic_monitor import AdapterInfo, TrafficSample
 from vpn_bypass_manager.ui import fa_num, format_iso_short_fa
 from vpn_bypass_manager.ui.widgets.components import (
     EmptyState,
@@ -27,7 +28,8 @@ from vpn_bypass_manager.ui.widgets.components import (
     make_divider,
     make_status_dot,
 )
-from vpn_bypass_manager.ui.widgets.telemetry import LiveTrafficCard, RoutingTopologyWidget
+from vpn_bypass_manager.ui.widgets.telemetry import LiveTrafficCard
+from vpn_bypass_manager.ui.widgets.topology_view import NetworkTopologyView
 
 
 class OverviewPage(QWidget):
@@ -44,6 +46,8 @@ class OverviewPage(QWidget):
         super().__init__(parent)
         self.registry = registry
         self._last_net_summary: dict[str, object] = {}
+        self._last_adapter_meta: dict[str, AdapterInfo] = {}
+        self._last_traffic_sample: TrafficSample | None = None
         self._last_vpn_iface = "—"
         self._last_direct_iface = "—"
         self._last_statuses_cache: list[ClientStatus] = []
@@ -104,8 +108,8 @@ class OverviewPage(QWidget):
         self.attn_frame.hide()
         body_lay.addWidget(self.attn_frame)
 
-        # Living Split-Tunnel Topology Map (100% real routing & traffic data)
-        self.topology = RoutingTopologyWidget(self)
+        # Interactive Network Topology Map (100% real routing, gateway, DNS & adapter counters)
+        self.topology = NetworkTopologyView(self)
         body_lay.addWidget(self.topology)
 
         # 4 Compact KPI Tiles with subtle semantic top accent (4x1 wide, 2x2 compact)
@@ -223,18 +227,19 @@ class OverviewPage(QWidget):
         self.topology.apply_palette(p)
         self.traffic_card.apply_palette(p)
 
+    def set_adapter_metadata(self, meta: dict[str, AdapterInfo]) -> None:
+        self._last_adapter_meta = dict(meta or {})
+        self._push_topology_state(self._last_statuses_cache)
+
     def update_traffic(self, sample: TrafficSample, history: list[TrafficSample]) -> None:
-        changed_iface = False
-        if sample.vpn_ifaces and self._last_vpn_iface in ("—", ""):
-            self._last_vpn_iface = sample.vpn_ifaces[0]
-            changed_iface = True
-        if sample.direct_ifaces and self._last_direct_iface in ("—", ""):
-            self._last_direct_iface = sample.direct_ifaces[0]
-            changed_iface = True
-        self.topology.update_traffic(sample)
+        self._last_traffic_sample = sample
+        # Always update live interfaces (fixes Phase 11 bug where stale disconnected adapter stayed pinned)
+        new_vpn = sample.vpn_ifaces[0] if sample.vpn_ifaces else "—"
+        new_dir = sample.direct_ifaces[0] if sample.direct_ifaces else "—"
+        self._last_vpn_iface = new_vpn
+        self._last_direct_iface = new_dir
         self.traffic_card.update_data(sample, history)
-        if changed_iface and self._last_statuses_cache:
-            self._push_topology_state(self._last_statuses_cache)
+        self._push_topology_state(self._last_statuses_cache)
 
     def _clear_layout(self, layout: QVBoxLayout) -> None:
         while layout.count():
@@ -255,39 +260,17 @@ class OverviewPage(QWidget):
                     self._last_vpn_iface = alias
                 elif alias:
                     self._last_direct_iface = alias
-        if self._last_statuses_cache:
-            self._push_topology_state(self._last_statuses_cache)
+        self._push_topology_state(self._last_statuses_cache)
 
     def _push_topology_state(self, statuses: list[ClientStatus]) -> None:
-        installed_list = [s for s in statuses if s.installed]
-        connected_clients = [s for s in installed_list if s.connected]
-        running_clients = [s for s in installed_list if s.running]
-        if connected_clients:
-            active = connected_clients[0]
-            vpn_connected = True
-            vpn_client = active.display_name
-            vpn_mode = active.active_mode or "TUN"
-        elif running_clients:
-            active = running_clients[0]
-            vpn_connected = False
-            vpn_client = active.display_name
-            vpn_mode = active.active_mode or "آماده"
-        else:
-            vpn_connected = False
-            vpn_client = "غیرفعال"
-            vpn_mode = "—"
-        enabled_rules = len(self.registry.enabled_rules())
-        enabled_apps = sum(1 for a in self.registry.download_routing.apps if a.enabled)
-        self.topology.set_state(
-            vpn_connected=vpn_connected,
-            vpn_client=vpn_client,
-            vpn_mode=vpn_mode,
-            vpn_iface=self._last_vpn_iface if vpn_connected else "—",
-            direct_iface=self._last_direct_iface,
-            direct_rules_cnt=enabled_rules,
-            direct_apps_cnt=enabled_apps if self.registry.download_routing.mode == "direct" else 0,
-            download_mode=self.registry.download_routing.mode,
+        snap = build_topology_snapshot(
+            statuses=statuses,
+            net_summary=self._last_net_summary,
+            traffic_sample=self._last_traffic_sample,
+            registry=self.registry,
+            adapter_meta=self._last_adapter_meta,
         )
+        self.topology.set_snapshot(snap)
 
     def refresh(
         self,

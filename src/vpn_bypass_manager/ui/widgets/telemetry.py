@@ -253,7 +253,7 @@ class RoutingTopologyWidget(QFrame):
         vpn_line2 = (
             f"{self._vpn_iface}  ↓ {format_rate(self._vpn_rx_bps)}"
             if self._vpn_connected
-            else "غيرفعال"
+            else "غیرفعال"
         )
         self._draw_box(
             p,

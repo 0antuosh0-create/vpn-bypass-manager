@@ -121,8 +121,10 @@ def main(data_dir: Path | None = None, argv: list[str] | None = None) -> int:
             QMessageBox.warning(window, "هشدار بازیابی فایل تنظیمات", registry.load_warning)
 
         if smoke_check:
-            window.wait_for_workers(timeout_ms=10000)
+            window.prepare_shutdown()
+            window.wait_for_workers(timeout_ms=15000)
             app.processEvents()
+            window.wait_for_workers(timeout_ms=5000)
             window.close()
             app.processEvents()
             return 0
