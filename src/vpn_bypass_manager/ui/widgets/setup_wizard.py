@@ -240,7 +240,7 @@ class SetupWizardDialog(QDialog):
 
         items = [
             ("shield", "فقط-خواندنی و ایمن", "هیچ مسیر ویندوز، DNS، فایروال یا فایل تنظیمات کلاینت‌ها در حین شناسایی تغییر نمی‌کند."),
-            ("clients", "تشخیص چندسیگنالی", "کلاینت‌های Arman VPN، v2rayN، هسته Xray، آداپتورهای Wintun و WireSock و دانلود منیجرها بررسی می‌شوند."),
+            ("clients", "تشخیص چندسیگنالی", "کلاینت‌های Arman VPN، v2rayN، PattN، هسته Xray، آداپتورهای Wintun و WireSock و دانلود منیجرها بررسی می‌شوند."),
             ("settings", "تنظیم دستی و بازیابی", "اگر کلاینتی در مسیر سفارشی نصب باشد، می‌توانید پوشه آن را دستی انتخاب و اعتبارسنجی کنید."),
         ]
         for icon_name, heading, body in items:
@@ -309,7 +309,7 @@ class SetupWizardDialog(QDialog):
             "بررسی نسخه ویندوز، معماری، دسترسی و فضای دیسک",
             "شناسایی کارت‌های شبکه فیزیکی، Wintun و WireSock",
             "بررسی نصب و تنظیمات Arman VPN",
-            "بررسی v2rayN، هسته Xray و کلاینت‌های فقط-شناسایی",
+            "بررسی v2rayN، PattN، هسته Xray و کلاینت‌های فقط-شناسایی",
             "شناسایی دانلود منیجرها و تدوین گزارش تشخیصی",
         ]
         for s_name in stage_names:
@@ -395,7 +395,7 @@ class SetupWizardDialog(QDialog):
         ml.setSpacing(6)
         mt = QLabel("تنظیم دستی مسیر (در صورت عدم شناسایی خودکار)")
         mt.setObjectName("SectionTitle")
-        mh = QLabel("اگر Arman VPN یا v2rayN در پوشه سفارشی نصب است، مسیر آن را انتخاب و دوباره بررسی کنید.")
+        mh = QLabel("اگر Arman VPN، v2rayN یا PattN در پوشه سفارشی نصب است، مسیر آن را انتخاب و دوباره بررسی کنید.")
         mh.setObjectName("Muted")
         mh.setWordWrap(True)
         ml.addWidget(mt)

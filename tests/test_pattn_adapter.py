@@ -165,7 +165,15 @@ def test_pattn_discovery_safe_setup_and_protections(tmp_path):
     assert _is_valid_v2rayn_dir(pattn_dir, exe_name="evil.exe") is False
 
     # Topology matcher recognizes PattN / aether TUN adapters
-    p_st = ClientStatus(client_id="pattn", display_name="PattN", installed=True, connected=True, active_mode="TUN")
+    p_st = ClientStatus(
+        client_id="pattn",
+        display_name="PattN",
+        installed=True,
+        running=True,
+        connected=True,
+        supports_domain_bypass=True,
+        active_mode="TUN",
+    )
     assert _match_client_to_tun(p_st, "aether_tun", "Wintun Tunnel") == (True, "confirmed")
     assert _match_client_to_tun(p_st, "xray_tun", "Wintun Tunnel") == (True, "confirmed")
 
@@ -175,3 +183,49 @@ def test_pattn_discovery_safe_setup_and_protections(tmp_path):
     engine = SyncEngine(reg, bm, adapters=[PattNAdapter(pattn_dir=pattn_dir)])
     _bak, results = engine.sync_all("pattn test sync")
     assert len(results) == 1 and results[0].success and results[0].verified is True
+
+
+def test_pattn_elevated_exclusive_core_vs_shared_xray(tmp_path):
+    from unittest.mock import patch
+
+    pattn_dir = tmp_path / "PattN-windows-64"
+    _build_pattn_env(pattn_dir, with_gui_config=True)
+    adapter = PattNAdapter(pattn_dir=pattn_dir)
+
+    # Unreadable (elevated) aether.exe still counts as PattN's own core
+    with patch("vpn_bypass_manager.adapters.elevation._get_process_executable_path", return_value=""):
+        st_aether = adapter.get_status(process_snapshot={"pattn.exe": [100], "aether.exe": [101]})
+        assert st_aether.running is True and st_aether.connected is True
+
+        # Unreadable (elevated) shared xray.exe does NOT falsely mark PattN connected
+        st_xray = adapter.get_status(process_snapshot={"pattn.exe": [100], "xray.exe": [102]})
+        assert st_xray.running is True and st_xray.connected is False
+
+    # Verification failure text uses PattN (not hardcoded v2rayN)
+    ver = adapter.verify_domain(DomainRule(domain="missing.example.ir"))
+    assert "PattN" in ver.summary and "v2rayN" not in ver.summary
+
+
+def test_topology_does_not_link_stopped_pattn_to_v2rayn_tun(tmp_path):
+    from vpn_bypass_manager.core.topology import build_topology_snapshot
+    from vpn_bypass_manager.core.traffic_monitor import AdapterInfo, TrafficSample
+
+    reg = DomainRegistry(data_dir=tmp_path)
+    meta = {"xray_tun": AdapterInfo("xray_tun", "Wintun Tunnel", is_virtual=True, is_hardware=False)}
+    sample = TrafficSample(timestamp=1.0, vpn_ifaces=["xray_tun"], direct_ifaces=[])
+
+    # Case 1: v2rayN connected, PattN stopped -> ONLY v2rayN links to xray_tun
+    st_v2 = ClientStatus(client_id="v2rayn", display_name="v2rayN", installed=True, running=True, connected=True, supports_domain_bypass=True, active_mode="TUN")
+    st_pt_off = ClientStatus(client_id="pattn", display_name="PattN", installed=True, running=False, connected=False, supports_domain_bypass=True, active_mode="TUN")
+    snap1 = build_topology_snapshot([st_v2, st_pt_off], {}, sample, reg, meta)
+    edges1 = {(e.source_id, e.target_id): e for e in snap1.edges}
+    assert ("client:v2rayn", "tun:xray_tun") in edges1
+    assert edges1[("client:v2rayn", "tun:xray_tun")].confidence == "confirmed"
+    assert ("client:pattn", "tun:xray_tun") not in edges1
+
+    # Case 2: BOTH connected simultaneously -> shared xray_tun downgraded to inferred
+    st_pt_on = ClientStatus(client_id="pattn", display_name="PattN", installed=True, running=True, connected=True, supports_domain_bypass=True, active_mode="TUN")
+    snap2 = build_topology_snapshot([st_v2, st_pt_on], {}, sample, reg, meta)
+    edges2 = {(e.source_id, e.target_id): e for e in snap2.edges}
+    assert edges2[("client:v2rayn", "tun:xray_tun")].confidence == "inferred"
+    assert edges2[("client:pattn", "tun:xray_tun")].confidence == "inferred"

@@ -59,14 +59,21 @@ class TopologySnapshot:
         return {n.id: n for n in self.nodes}
 
 
-def _match_client_to_tun(client: ClientStatus, tun_name: str, desc: str) -> tuple[bool, str]:
+def _match_client_to_tun(
+    client: ClientStatus,
+    tun_name: str,
+    desc: str,
+    ambiguous_xray: bool = False,
+) -> tuple[bool, str]:
     """Return (matched, confidence) linking a running VPN client to a TUN interface honestly."""
     low_c = client.client_id.lower()
     low_t = f"{tun_name} {desc}".lower()
+    if low_c == "pattn" and any(k in low_t for k in ("pattn", "aether")):
+        return True, "confirmed"
     if low_c == "v2rayn" and any(k in low_t for k in ("xray", "sing", "v2ray")):
-        return True, "confirmed"
-    if low_c == "pattn" and any(k in low_t for k in ("pattn", "aether", "xray", "sing")):
-        return True, "confirmed"
+        return True, ("inferred" if ambiguous_xray else "confirmed")
+    if low_c == "pattn" and any(k in low_t for k in ("xray", "sing")):
+        return True, ("inferred" if ambiguous_xray else "confirmed")
     if low_c == "arman_vpn" and "arman" in low_t:
         return True, "confirmed"
     if client.connected and (client.active_mode or "").upper() == "TUN":
@@ -102,7 +109,7 @@ def build_topology_snapshot(
         ("برنامه‌های دانلود فعال", fa_num(len(active_dl_apps))),
         (
             "مسیریابی BitTorrent",
-            "مستقیم (v2rayN/Xray)" if (dl_mode == "direct" and registry.download_routing.route_bittorrent_direct) else "پیش‌فرض",
+            "مستقیم (v2rayN/PattN)" if (dl_mode == "direct" and registry.download_routing.route_bittorrent_direct) else "پیش‌فرض",
         ),
     ]
     nodes.append(
@@ -222,7 +229,7 @@ def build_topology_snapshot(
                 status="unknown",
                 confidence="unknown",
                 icon="clients",
-                details=[("وضعیت", "Arman VPN یا v2rayN در سیستم شناسایی نشد.")],
+                details=[("وضعیت", "Arman VPN، v2rayN یا PattN در سیستم شناسایی نشد.")],
             )
         )
         edges.append(TopologyEdge("host", "client:none", "", "control", "unknown", False))
@@ -281,9 +288,16 @@ def build_topology_snapshot(
                 ],
             )
         )
+        active_clients = [c for c in supported_clients if c.running or c.connected]
+        active_fork_tun_ids = {
+            c.client_id.lower()
+            for c in active_clients
+            if c.client_id.lower() in ("v2rayn", "pattn") and c.connected
+        }
+        ambiguous_xray = len(active_fork_tun_ids) > 1
         matched_any = False
-        for c in supported_clients:
-            ok, conf = _match_client_to_tun(c, name, desc)
+        for c in active_clients:
+            ok, conf = _match_client_to_tun(c, name, desc, ambiguous_xray=ambiguous_xray)
             if ok:
                 matched_any = True
                 edges.append(
@@ -296,7 +310,7 @@ def build_topology_snapshot(
                         bool(c.connected),
                     )
                 )
-        if not matched_any and not supported_clients:
+        if not matched_any and not active_clients and not supported_clients:
             edges.append(TopologyEdge("client:none", tid, "نامشخص", "vpn", "unknown", True))
 
     phys_node_ids: list[str] = []

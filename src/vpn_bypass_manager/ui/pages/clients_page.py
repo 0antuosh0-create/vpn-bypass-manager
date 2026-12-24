@@ -77,7 +77,7 @@ class ClientsPage(QWidget):
             self.cards_lay.addWidget(
                 EmptyState(
                     "کلاینت VPN شناسایی نشد",
-                    "مسیر نصب Arman VPN یا v2rayN را در تنظیمات بررسی کنید، سپس «بروزرسانی وضعیت» را بزنید.",
+                    "مسیر نصب Arman VPN، v2rayN یا PattN را در تنظیمات بررسی کنید، سپس «بروزرسانی وضعیت» را بزنید.",
                     icon="clients",
                 )
             )
@@ -209,7 +209,12 @@ class ClientsPage(QWidget):
                 if s.active_mode:
                     meta_row.addWidget(make_rtl_label(f"حالت: \u2066{s.active_mode}\u2069"))
                 if s.active_profile_name:
-                    p_lbl = make_rtl_label(f"پروفایل فعال: \u2066{s.active_profile_name}\u2069")
+                    prof_txt = (
+                        f"\u2066{s.active_profile_name}\u2069"
+                        if s.active_profile_name.isascii()
+                        else s.active_profile_name
+                    )
+                    p_lbl = make_rtl_label(f"پروفایل فعال: {prof_txt}")
                     meta_row.addWidget(p_lbl)
                 if s.supports_domain_bypass:
                     meta_row.addWidget(make_rtl_label(f"قوانین دامنه: {fa_num(s.managed_rule_count)}"))

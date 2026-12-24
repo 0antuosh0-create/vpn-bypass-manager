@@ -158,3 +158,43 @@ def test_arman_v2_tun_programs_uses_object_schema_and_migrates_strings(tmp_path)
         {"name": "IDMan.exe"},
     ]
     assert adapter.read_bypass_programs() == ["legacyapp.exe", "keepobj.exe", "idman.exe"]
+
+
+def test_arman_tun_programs_edge_cases_null_tun_dupes_and_empty(tmp_path):
+    from vpn_bypass_manager.core.models import DownloadAppRule
+
+    ud = tmp_path / "user-data"
+    ud.mkdir()
+    cfg_path = ud / "config.json"
+    cfg_path.write_text(
+        json.dumps({
+            "version": 3,
+            "routing": None,
+            "tun": None,
+            "system_proxy": {"mode": "tun"},
+        }),
+        encoding="utf-8",
+    )
+    adapter = ArmanVpnAdapter(user_data_dir=ud)
+    res = adapter.apply_rules(
+        enabled_rules=[DomainRule(domain="digikala.com")],
+        previously_managed=set(),
+        download_apps=[DownloadAppRule(exe_name="IDMan.exe", enabled=True)],
+        previously_managed_apps=set(),
+    )
+    assert res.success
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    assert cfg["tun"]["programs"] == [{"name": "IDMan.exe"}]
+
+    # Mix duplicate dict + string + whitespace entry -> deduplicated and cleaned
+    cfg["tun"]["programs"] = ["IDMan.exe", {"name": "IDMan.exe"}, "   ", {"name": "fdm.exe"}, "fdm.exe"]
+    cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+    res2 = adapter.apply_rules(
+        enabled_rules=[DomainRule(domain="digikala.com")],
+        previously_managed={"digikala.com"},
+        download_apps=[DownloadAppRule(exe_name="IDMan.exe", enabled=True)],
+        previously_managed_apps={"IDMan.exe"},
+    )
+    assert res2.success
+    cfg2 = json.loads(cfg_path.read_text(encoding="utf-8"))
+    assert cfg2["tun"]["programs"] == [{"name": "fdm.exe"}, {"name": "IDMan.exe"}]

@@ -324,7 +324,9 @@ class ArmanVpnAdapter(VpnClientAdapter):
                 message="خواندن تنظیمات Arman VPN ممکن نشد.",
             )
 
-        routing = cfg.setdefault("routing", {})
+        if not isinstance(cfg.get("routing"), dict):
+            cfg["routing"] = {}
+        routing = cfg["routing"]
         existing_direct = [str(x).strip() for x in (routing.get("direct") or []) if str(x).strip()]
 
         # If routing was previously disabled and defaulted to "ir" country-wide list,
@@ -361,7 +363,9 @@ class ArmanVpnAdapter(VpnClientAdapter):
         desired_app_names = {a.exe_name.lower() for a in desired_apps}
         apps_to_remove = prev_app_names | desired_app_names
 
-        tun = cfg.setdefault("tun", {})
+        if not isinstance(cfg.get("tun"), dict):
+            cfg["tun"] = {}
+        tun = cfg["tun"]
         existing_programs = tun.get("programs") if isinstance(tun.get("programs"), list) else []
         try:
             cfg_version = int(cfg.get("version", 1) or 1)
@@ -370,23 +374,24 @@ class ArmanVpnAdapter(VpnClientAdapter):
         use_program_objects = cfg_version >= 2 or any(isinstance(e, dict) for e in existing_programs)
 
         preserved_programs: list[Any] = []
+        seen_names: set[str] = set()
         for entry in existing_programs:
             ename = _extract_program_name(entry)
-            if ename and ename in apps_to_remove:
+            if not ename or ename in apps_to_remove or ename in seen_names:
                 continue
-            if use_program_objects and isinstance(entry, str) and entry.strip():
+            seen_names.add(ename)
+            if use_program_objects and isinstance(entry, str):
                 # Auto-migrate legacy string entries to Arman VPN v2 TunProgram objects
                 preserved_programs.append({"name": entry.strip()})
             else:
                 preserved_programs.append(entry)
 
         new_programs = list(preserved_programs)
-        existing_names = {_extract_program_name(e) for e in new_programs}
         for app in desired_apps:
-            if app.exe_name.lower() in existing_names:
+            if app.exe_name.lower() in seen_names:
                 continue
             new_programs.append({"name": app.exe_name} if use_program_objects else app.exe_name)
-            existing_names.add(app.exe_name.lower())
+            seen_names.add(app.exe_name.lower())
 
         if existing_programs or desired_apps or prev_app_names:
             tun["programs"] = new_programs

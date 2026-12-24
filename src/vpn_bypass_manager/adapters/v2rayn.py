@@ -259,7 +259,7 @@ class V2RayNAdapter(VpnClientAdapter):
                 data = json.load(fh)
             return data if isinstance(data, dict) else None
         except (OSError, json.JSONDecodeError, ValueError) as exc:
-            logger.warning("Failed reading v2rayN guiNConfig.json: %s", exc)
+            logger.warning("Failed reading %s guiNConfig.json: %s", self.display_name, exc)
             return None
 
     def _read_bin_config(self) -> dict[str, Any] | None:
@@ -270,7 +270,7 @@ class V2RayNAdapter(VpnClientAdapter):
                 data = json.load(fh)
             return data if isinstance(data, dict) else None
         except (OSError, json.JSONDecodeError, ValueError) as exc:
-            logger.warning("Failed reading v2rayN binConfigs/config.json: %s", exc)
+            logger.warning("Failed reading %s binConfigs/config.json: %s", self.display_name, exc)
             return None
 
     def _read_active_routing_row(self) -> tuple[str, str, int, list[dict[str, Any]]] | None:
@@ -300,26 +300,35 @@ class V2RayNAdapter(VpnClientAdapter):
         process_snapshot: dict[str, list[int]] | None = None,
     ) -> tuple[bool, bool, bool]:
         """Returns (gui_running, core_running, elevated)."""
+        shared_cores = {"xray.exe", "sing-box.exe", "mihomo.exe"}
         names = [self.exe_name, *self.core_exes]
         pids = find_running_pids(names, process_snapshot=process_snapshot)
         gui_pids = pids.get(self.exe_name.lower(), [])
-        core_pids: list[int] = []
+        core_pairs: list[tuple[str, int]] = []
         for cexe in self.core_exes:
-            core_pids.extend(pids.get(cexe.lower(), []))
+            for pid in pids.get(cexe.lower(), []):
+                core_pairs.append((cexe.lower(), pid))
         if self.strict_own_process_only:
             if not gui_pids:
                 return False, False, False
-            # Avoid blaming another fork's xray.exe/sing-box.exe when PattN is open without its own core
             from vpn_bypass_manager.adapters.elevation import _get_process_executable_path
 
             base_prefix = (str(self.base_dir).lower().rstrip("\\") + "\\") if self.base_dir else ""
-            if base_prefix and core_pids:
-                own_core_pids = []
-                for pid in core_pids:
+            if base_prefix and core_pairs:
+                own_core_pids: list[int] = []
+                for cexe_low, pid in core_pairs:
                     exe_path = _get_process_executable_path(pid).lower()
-                    if exe_path and exe_path.startswith(base_prefix):
+                    if exe_path:
+                        if exe_path.startswith(base_prefix):
+                            own_core_pids.append(pid)
+                    elif cexe_low not in shared_cores:
+                        # Fork-exclusive cores (aether.exe / p-xray-p.exe) with unreadable elevated path
                         own_core_pids.append(pid)
                 core_pids = own_core_pids
+            else:
+                core_pids = [pid for _, pid in core_pairs]
+        else:
+            core_pids = [pid for _, pid in core_pairs]
         elevated = any(is_pid_elevated_or_inaccessible(pid) for pid in gui_pids)
         return bool(gui_pids), bool(core_pids), elevated
 
@@ -353,6 +362,19 @@ class V2RayNAdapter(VpnClientAdapter):
                 return True
         return False
 
+    def has_managed_bittorrent_rule(self) -> bool:
+        """Return True only if VPNBypassManager's own managed BitTorrent rule is present."""
+        row = self._read_active_routing_row()
+        if not row:
+            return False
+        for rule in row[3]:
+            if (
+                rule.get("Id") == MANAGED_BITTORRENT_RULE_ID
+                or rule.get("Remarks") == "VPNBypassManager BitTorrent Direct"
+            ) and rule.get("OutboundTag") == "direct" and rule.get("Enabled", True):
+                return True
+        return False
+
     def _config_newer_than_running_core(
         self,
         process_snapshot: dict[str, list[int]] | None = None,
@@ -366,6 +388,19 @@ class V2RayNAdapter(VpnClientAdapter):
             core_pids.extend(pids.get(cexe.lower(), []))
         if not core_pids:
             return False
+        base_prefix = (str(self.base_dir).lower().rstrip("\\") + "\\") if self.base_dir else ""
+        if base_prefix:
+            from vpn_bypass_manager.adapters.elevation import _get_process_executable_path
+
+            filtered: list[int] = []
+            for pid in core_pids:
+                exe_path = _get_process_executable_path(pid).lower()
+                if exe_path and not exe_path.startswith(base_prefix):
+                    continue
+                filtered.append(pid)
+            core_pids = filtered
+            if not core_pids:
+                return False
         try:
             cfg_mtime = self.bin_config_path.stat().st_mtime
         except OSError:
@@ -1016,7 +1051,7 @@ class V2RayNAdapter(VpnClientAdapter):
                 client_id=self.client_id,
                 stage=VerificationStage.FAILED if rule.enabled else VerificationStage.NOT_CHECKED,
                 saved_in_config=False,
-                summary="قانون در پروفایل فعال v2rayN ثبت نشده است.",
+                summary=f"قانون در پروفایل فعال {self.display_name} ثبت نشده است.",
             )
 
         expected_tok = _rule_token(rule)
@@ -1058,7 +1093,7 @@ class V2RayNAdapter(VpnClientAdapter):
                 stage=VerificationStage.SAVED_ONLY,
                 saved_in_config=True,
                 loaded_by_client=None,
-                summary="در guiNDB.db و binConfigs ذخیره شده؛ برای بارگذاری در نسخه در حال اجرای v2rayN نیاز به راه‌اندازی مجدد است.",
+                summary=f"در guiNDB.db و binConfigs ذخیره شده؛ برای بارگذاری در نسخه در حال اجرای {self.display_name} نیاز به راه‌اندازی مجدد است.",
             )
 
         return DomainVerifyResult(

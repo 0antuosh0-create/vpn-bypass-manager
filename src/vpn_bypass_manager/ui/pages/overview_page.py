@@ -377,7 +377,7 @@ class OverviewPage(QWidget):
         shown_clients = [s for s in statuses if s.installed or s.supports_domain_bypass]
         if not shown_clients:
             self.clients_container.addWidget(
-                EmptyState("کلاینت VPN یافت نشد", "مسیر Arman VPN یا v2rayN را در تنظیمات بررسی کنید.")
+                EmptyState("کلاینت VPN یافت نشد", "مسیر Arman VPN، v2rayN یا PattN را در تنظیمات بررسی کنید.")
             )
         else:
             for s in shown_clients:

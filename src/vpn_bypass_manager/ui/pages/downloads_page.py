@@ -171,7 +171,7 @@ class DownloadsPage(QWidget):
         sp_lay.addLayout(self.client_rows_lay)
 
         self.bt_checkbox = QCheckBox(
-            "در حالت دانلود مستقیم، ترافیک پروتکل BitTorrent / P2P نیز مستقیم مسیریابی شود (ویژه v2rayN / Xray)"
+            "در حالت دانلود مستقیم، ترافیک پروتکل BitTorrent / P2P نیز مستقیم مسیریابی شود (ویژه v2rayN / PattN / Xray)"
         )
         self.bt_checkbox.toggled.connect(self._on_bt_toggled)
         sp_lay.addWidget(make_divider())

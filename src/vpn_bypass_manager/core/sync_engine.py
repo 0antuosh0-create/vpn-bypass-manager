@@ -141,11 +141,16 @@ class SyncEngine:
                         bt_drift = False
                         if adapter.client_id in ("v2rayn", "pattn") and hasattr(adapter, "has_bittorrent_rule"):
                             has_bt = bool(adapter.has_bittorrent_rule())
+                            has_managed_bt = (
+                                bool(adapter.has_managed_bittorrent_rule())
+                                if hasattr(adapter, "has_managed_bittorrent_rule")
+                                else has_bt
+                            )
                             prev_bt = self.registry.get_managed_bittorrent(adapter.client_id)
                             if _bt and not has_bt:
                                 st.download_in_sync = False
                                 bt_drift = True
-                            elif not _bt and prev_bt and has_bt:
+                            elif not _bt and prev_bt and has_managed_bt:
                                 st.download_in_sync = False
                                 bt_drift = True
                     else:
@@ -295,8 +300,15 @@ class SyncEngine:
             and hasattr(adapter, "has_bittorrent_rule")
         ):
             has_bt = bool(adapter.has_bittorrent_rule())
-            if has_bt != expected_bt:
+            has_managed_bt = (
+                bool(adapter.has_managed_bittorrent_rule())
+                if hasattr(adapter, "has_managed_bittorrent_rule")
+                else has_bt
+            )
+            if expected_bt and not has_bt:
                 parts.append("قانون BitTorrent منطبق نیست")
+            elif not expected_bt and has_managed_bt:
+                parts.append("قانون BitTorrent مدیریت‌شده حذف نشد")
         if parts:
             return (False, "؛ ".join(parts))
         return (True, "همگام‌سازی پس از اعمال تأیید شد.")

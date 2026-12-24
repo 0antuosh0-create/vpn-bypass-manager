@@ -671,7 +671,7 @@ def run_system_discovery(
             report.manual_actions.append(f"{c.display_name}: {c.guidance}")
     if not report.is_ready:
         report.warnings.append(
-            "هیچ کلاینت VPN سازگار و آماده همگام‌سازی شناسایی نشد؛ می‌توانید مسیر Arman VPN یا v2rayN را دستی انتخاب کنید."
+            "هیچ کلاینت VPN سازگار و آماده همگام‌سازی شناسایی نشد؛ می‌توانید مسیر Arman VPN، v2rayN یا PattN را دستی انتخاب کنید."
         )
     return report
 
