@@ -139,6 +139,7 @@ class SettingsPage(QWidget):
 
         self.arman_edit = self._add_path_row(l2, "پوشه user-data در Arman VPN:")
         self.v2_edit = self._add_path_row(l2, "پوشه نصب v2rayN:")
+        self.pattn_edit = self._add_path_row(l2, "پوشه نصب PattN:")
 
         btn_row = QHBoxLayout()
         btn_row.addStretch()
@@ -236,6 +237,7 @@ class SettingsPage(QWidget):
     def _reset_paths(self) -> None:
         self.arman_edit.clear()
         self.v2_edit.clear()
+        self.pattn_edit.clear()
 
     def load_from_settings(self) -> None:
         s = self.registry.settings
@@ -250,6 +252,7 @@ class SettingsPage(QWidget):
         self.live_verify_chk.setChecked(s.verify_live_socket)
         self.arman_edit.setText(s.arman_user_data_dir)
         self.v2_edit.setText(s.v2rayn_dir)
+        self.pattn_edit.setText(s.pattn_dir)
 
     def _on_theme_pick(self) -> None:
         theme = str(self.theme_combo.currentData())
@@ -260,11 +263,14 @@ class SettingsPage(QWidget):
     def _save(self) -> None:
         arman_dir = self.arman_edit.text().strip()
         v2_dir = self.v2_edit.text().strip()
+        pattn_dir = self.pattn_edit.text().strip()
         warnings: list[str] = []
         if arman_dir and not Path(arman_dir).is_dir():
             warnings.append(f"مسیر پوشه Arman VPN یافت نشد یا یک پوشه معتبر نیست: {arman_dir}")
         if v2_dir and not Path(v2_dir).is_dir():
             warnings.append(f"مسیر پوشه v2rayN یافت نشد یا یک پوشه معتبر نیست: {v2_dir}")
+        if pattn_dir and not Path(pattn_dir).is_dir():
+            warnings.append(f"مسیر پوشه PattN یافت نشد یا یک پوشه معتبر نیست: {pattn_dir}")
 
         s = self.registry.settings
         s.theme = str(self.theme_combo.currentData())
@@ -274,6 +280,7 @@ class SettingsPage(QWidget):
         s.verify_live_socket = self.live_verify_chk.isChecked()
         s.arman_user_data_dir = arman_dir
         s.v2rayn_dir = v2_dir
+        s.pattn_dir = pattn_dir
         self.registry.save()
 
         target_name = "WarningText" if warnings else "OkText"

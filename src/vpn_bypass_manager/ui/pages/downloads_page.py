@@ -64,8 +64,9 @@ class DownloadsPage(QWidget):
             "مسیریابی دانلود",
             "تعیین کنید ترافیک دانلود منیجرها و دامنه‌های دانلود از طریق VPN عبور کند یا مستقیم متصل شود.",
         )
+        self._restart_client_id = "v2rayn"
         self.btn_restart_v2 = QPushButton("راه‌اندازی مجدد v2rayN (UAC)")
-        self.btn_restart_v2.clicked.connect(lambda: self.restart_client_requested.emit("v2rayn"))
+        self.btn_restart_v2.clicked.connect(lambda: self.restart_client_requested.emit(self._restart_client_id))
         self.btn_restart_v2.hide()
         self.btn_sync = QPushButton("اعمال و همگام‌سازی")
         self.btn_sync.setObjectName("PrimaryButton")
@@ -392,8 +393,11 @@ class DownloadsPage(QWidget):
         # Populate per-client download routing status rows
         self._clear_layout(self.client_rows_lay)
         supported = [s for s in self._last_statuses if s.installed and s.supports_domain_bypass]
-        needs_v2_restart = any(s.client_id == "v2rayn" and s.restart_required for s in supported)
-        self.btn_restart_v2.setVisible(needs_v2_restart)
+        restart_forks = [s for s in supported if s.client_id in ("v2rayn", "pattn") and s.restart_required]
+        if restart_forks:
+            self._restart_client_id = restart_forks[0].client_id
+            self.btn_restart_v2.setText(f"راه‌اندازی مجدد {restart_forks[0].display_name} (UAC)")
+        self.btn_restart_v2.setVisible(bool(restart_forks))
 
         prev_dl_badge = self.overall_dl_badge.property("badge")
         if not supported:

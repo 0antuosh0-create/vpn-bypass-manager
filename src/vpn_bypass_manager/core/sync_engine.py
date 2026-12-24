@@ -10,6 +10,7 @@ from typing import Any
 from vpn_bypass_manager.adapters.arman_vpn import ArmanVpnAdapter
 from vpn_bypass_manager.adapters.base import VpnClientAdapter, snapshot_running_processes
 from vpn_bypass_manager.adapters.catalog import get_readonly_adapters
+from vpn_bypass_manager.adapters.pattn import PattNAdapter
 from vpn_bypass_manager.adapters.v2rayn import V2RayNAdapter
 from vpn_bypass_manager.core.backup_manager import BackupManager
 from vpn_bypass_manager.core.download_routing import compute_effective_rules
@@ -48,9 +49,11 @@ class SyncEngine:
             return
         arman_dir = Path(self.registry.settings.arman_user_data_dir) if self.registry.settings.arman_user_data_dir else None
         v2_dir = Path(self.registry.settings.v2rayn_dir) if self.registry.settings.v2rayn_dir else None
+        pattn_dir = Path(self.registry.settings.pattn_dir) if self.registry.settings.pattn_dir else None
         self._cached_adapters = [
             ArmanVpnAdapter(user_data_dir=arman_dir),
             V2RayNAdapter(v2rayn_dir=v2_dir),
+            PattNAdapter(pattn_dir=pattn_dir),
             *get_readonly_adapters(),
         ]
 
@@ -136,7 +139,7 @@ class SyncEngine:
                         else:
                             st.download_in_sync = not bool(prev_apps & configured_progs)
                         bt_drift = False
-                        if adapter.client_id == "v2rayn" and hasattr(adapter, "has_bittorrent_rule"):
+                        if adapter.client_id in ("v2rayn", "pattn") and hasattr(adapter, "has_bittorrent_rule"):
                             has_bt = bool(adapter.has_bittorrent_rule())
                             prev_bt = self.registry.get_managed_bittorrent(adapter.client_id)
                             if _bt and not has_bt:
@@ -288,7 +291,7 @@ class SyncEngine:
                 parts.append(f"برنامه‌های جاافتاده: {', '.join(missing_apps[:5])}")
         if (
             expected_bt is not None
-            and adapter.client_id == "v2rayn"
+            and adapter.client_id in ("v2rayn", "pattn")
             and hasattr(adapter, "has_bittorrent_rule")
         ):
             has_bt = bool(adapter.has_bittorrent_rule())
@@ -420,13 +423,14 @@ class SyncEngine:
                         self.registry.set_managed_apps(
                             adapter.client_id, [a.exe_name for a in effective_apps]
                         )
+                    supports_bt = adapter.client_id in ("v2rayn", "pattn")
                     self.registry.set_managed_bittorrent(
                         adapter.client_id,
-                        bt_direct and adapter.client_id == "v2rayn",
+                        bt_direct and supports_bt,
                     )
                     # Post-sync verification
                     try:
-                        expected_bt_flag = (bt_direct and adapter.client_id == "v2rayn") if adapter.client_id == "v2rayn" else None
+                        expected_bt_flag = (bt_direct and supports_bt) if supports_bt else None
                         ver_ok, ver_msg = self.verify_client_sync(
                             adapter, expected_dom_set, expected_app_set, expected_bt=expected_bt_flag
                         )
@@ -534,12 +538,13 @@ class SyncEngine:
                                 "⚠ فایل config.json بازیابی شد، اما اعمال زنده از طریق API محلی Arman VPN ناموفق بود؛ Arman VPN را دستی راه‌اندازی مجدد کنید."
                             )
 
-            if client_id in (None, "v2rayn"):
-                v2 = self.get_adapter("v2rayn")
-                if isinstance(v2, V2RayNAdapter):
-                    st = v2.get_status()
-                    if st.running:
-                        notices.append("v2rayN در حال اجراست؛ برای بارگذاری فایل بازیابی‌شده، v2rayN را مجدداً راه‌اندازی کنید.")
+            for cid in ("v2rayn", "pattn"):
+                if client_id in (None, cid):
+                    ad = self.get_adapter(cid)
+                    if isinstance(ad, V2RayNAdapter):
+                        st = ad.get_status()
+                        if st.running:
+                            notices.append(f"{ad.display_name} در حال اجراست؛ برای بارگذاری فایل بازیابی‌شده، {ad.display_name} را مجدداً راه‌اندازی کنید.")
         finally:
             self._clear_journal()
 

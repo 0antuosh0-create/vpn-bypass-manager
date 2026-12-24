@@ -18,6 +18,7 @@ from vpn_bypass_manager.adapters.arman_vpn import ArmanVpnAdapter, _default_arma
 from vpn_bypass_manager.adapters.base import find_running_pids, snapshot_running_processes
 from vpn_bypass_manager.adapters.catalog import get_readonly_adapters
 from vpn_bypass_manager.adapters.elevation import is_current_process_admin
+from vpn_bypass_manager.adapters.pattn import PattNAdapter, _discover_pattn_dir
 from vpn_bypass_manager.adapters.v2rayn import V2RayNAdapter, _discover_v2rayn_dir
 from vpn_bypass_manager.core.download_routing import (
     build_default_download_apps,
@@ -179,7 +180,7 @@ class DiscoveryReport:
     @property
     def is_ready(self) -> bool:
         return any(
-            c.client_id in ("arman_vpn", "v2rayn")
+            c.client_id in ("arman_vpn", "v2rayn", "pattn")
             and c.compatible
             and c.status in ("ready", "running")
             for c in self.clients
@@ -478,6 +479,105 @@ def _discover_v2rayn_and_xray(
     return v2_client, xray_client
 
 
+def _discover_pattn(
+    override_dir: str,
+    proc_snap: dict[str, list[int]],
+) -> DiscoveredClient:
+    """Discover PattN cleanly without ever colliding with v2rayN."""
+    signals: list[str] = []
+    missing: list[str] = []
+    base: Path | None = None
+    if override_dir and Path(override_dir).is_dir():
+        base = Path(override_dir)
+        signals.append("user_override")
+    if base is None:
+        base = _discover_pattn_dir()
+        if base is not None:
+            signals.append("auto_discovered")
+
+    pids = find_running_pids(["PattN.exe", "aether.exe", "p-xray-p.exe"], process_snapshot=proc_snap)
+    pattn_running = bool(pids.get("pattn.exe"))
+    if pattn_running:
+        signals.append("process_running")
+
+    if base is None or not base.is_dir():
+        return DiscoveredClient(
+            client_id="pattn",
+            display_name="PattN",
+            status="needs_config" if pattn_running else "not_detected",
+            confidence="low" if pattn_running else "none",
+            running=pattn_running,
+            signals=signals,
+            missing=["پوشه نصب PattN"] if pattn_running else [],
+            guidance=(
+                "PattN در حال اجراست اما پوشه آن به‌صورت خودکار پیدا نشد؛ مسیر پوشه حاوی PattN.exe را انتخاب کنید."
+                if pattn_running
+                else "نصب PattN در مسیرهای پیش‌فرض شناسایی نشد."
+            ),
+        )
+
+    exe = base / "PattN.exe"
+    db = base / "guiConfigs" / "guiNDB.db"
+    gui_cfg = base / "guiConfigs" / "guiNConfig.json"
+    if _is_valid_pe_exe(exe):
+        signals.append("exe_valid_pe")
+    else:
+        missing.append("PattN.exe")
+    if db.is_file():
+        signals.append("guindb_present")
+    else:
+        missing.append("guiConfigs/guiNDB.db")
+    if gui_cfg.is_file():
+        signals.append("guinconfig_present")
+    if (base / "bin" / "aether" / "aether.exe").is_file():
+        signals.append("aether_core_present")
+
+    ad = PattNAdapter(pattn_dir=base)
+    st = ad.get_status(process_snapshot=proc_snap)
+    active_row_ok = ad._read_active_routing_row() is not None
+    if active_row_ok:
+        signals.append("active_routing_profile")
+    elif db.is_file():
+        missing.append("پروفایل مسیریابی فعال (isActive=1)")
+
+    compatible = bool(db.is_file() and active_row_ok)
+    if compatible:
+        status = "running" if st.running else "ready"
+        confidence = "high" if len(signals) >= 4 else "medium"
+        guidance = (
+            "کلاینت PattN با دسترسی Administrator در حال اجراست؛ برای اعمال زنده تغییرات از دکمه راه‌اندازی مجدد (UAC) استفاده کنید."
+            if (st.running and st.elevated)
+            else ""
+        )
+    elif db.is_file() or _is_valid_pe_exe(exe):
+        status = "needs_verify"
+        confidence = "medium"
+        guidance = "پوشه PattN پیدا شد؛ یک‌بار برنامه را اجرا کنید تا guiNDB.db و پروفایل مسیریابی فعال ساخته شوند."
+    else:
+        status = "needs_config"
+        confidence = "low"
+        guidance = "پوشه انتخاب‌شده حاوی فایل‌های معتبر PattN نیست."
+
+    return DiscoveredClient(
+        client_id="pattn",
+        display_name="PattN",
+        status=status,
+        confidence=confidence,
+        installed=bool(_is_valid_pe_exe(exe) or db.is_file()),
+        running=st.running,
+        connected=st.connected,
+        compatible=compatible,
+        install_dir=str(base),
+        exe_path=str(exe) if exe.is_file() else "",
+        config_path=str(db) if db.is_file() else "",
+        version=_read_pe_file_version(exe) if exe.is_file() else "",
+        active_mode=st.active_mode,
+        signals=signals,
+        missing=missing,
+        guidance=guidance,
+    )
+
+
 def run_system_discovery(
     registry: DomainRegistry,
     progress_cb: Callable[[int, int, str], None] | None = None,
@@ -526,10 +626,12 @@ def run_system_discovery(
     arman = _discover_arman(registry.settings.arman_user_data_dir, proc_snap)
     report.clients.append(arman)
 
-    _step(4, "بررسی v2rayN، هسته Xray و سایر کلاینت‌های VPN…")
+    _step(4, "بررسی v2rayN، PattN، هسته Xray و سایر کلاینت‌های VPN…")
     v2, xray = _discover_v2rayn_and_xray(registry.settings.v2rayn_dir, proc_snap)
     report.clients.append(v2)
     report.clients.append(xray)
+    pattn = _discover_pattn(registry.settings.pattn_dir, proc_snap)
+    report.clients.append(pattn)
 
     for ro_ad in get_readonly_adapters():
         st = ro_ad.get_status(process_snapshot=proc_snap)
@@ -589,6 +691,10 @@ def apply_safe_setup(registry: DomainRegistry, report: DiscoveryReport) -> list[
             if not registry.settings.v2rayn_dir:
                 registry.settings.v2rayn_dir = c.install_dir
                 notes.append("مسیر پوشه نصب v2rayN به‌صورت خودکار ثبت شد.")
+        elif c.client_id == "pattn" and c.compatible and c.install_dir:
+            if not registry.settings.pattn_dir:
+                registry.settings.pattn_dir = c.install_dir
+                notes.append("مسیر پوشه نصب PattN به‌صورت خودکار ثبت شد.")
     registry.settings.setup_completed = True
     registry.save()
     return notes

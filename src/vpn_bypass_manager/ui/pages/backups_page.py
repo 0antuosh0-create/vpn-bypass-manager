@@ -146,7 +146,10 @@ class BackupsPage(QWidget):
                 al.addWidget(btn_all)
 
                 for cid in rec.clients:
-                    label = "Arman VPN" if cid == "arman_vpn" else ("v2rayN" if cid == "v2rayn" else cid)
+                    label = (
+                        "Arman VPN" if cid == "arman_vpn"
+                        else ("v2rayN" if cid == "v2rayn" else ("PattN" if cid == "pattn" else cid))
+                    )
                     btn_c = QPushButton(label)
                     btn_c.setProperty("compact", True)
                     btn_c.setMinimumWidth(108 if cid == "arman_vpn" else 80)

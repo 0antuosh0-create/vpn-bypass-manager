@@ -65,6 +65,8 @@ def _match_client_to_tun(client: ClientStatus, tun_name: str, desc: str) -> tupl
     low_t = f"{tun_name} {desc}".lower()
     if low_c == "v2rayn" and any(k in low_t for k in ("xray", "sing", "v2ray")):
         return True, "confirmed"
+    if low_c == "pattn" and any(k in low_t for k in ("pattn", "aether", "xray", "sing")):
+        return True, "confirmed"
     if low_c == "arman_vpn" and "arman" in low_t:
         return True, "confirmed"
     if client.connected and (client.active_mode or "").upper() == "TUN":

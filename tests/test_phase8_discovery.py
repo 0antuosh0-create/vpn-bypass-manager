@@ -109,6 +109,7 @@ def test_discovery_reports_progress_and_exports_secret_free_json(tmp_path: Path)
     with (
         patch("vpn_bypass_manager.core.discovery._discover_arman") as m_arman,
         patch("vpn_bypass_manager.core.discovery._discover_v2rayn_and_xray") as m_v2,
+        patch("vpn_bypass_manager.core.discovery._discover_pattn") as m_pattn,
         patch("vpn_bypass_manager.core.discovery.get_readonly_adapters", return_value=[]),
         patch("vpn_bypass_manager.core.discovery.snapshot_running_processes", return_value={}),
         patch("vpn_bypass_manager.core.discovery.query_windows_adapter_metadata", return_value={}),
@@ -116,6 +117,12 @@ def test_discovery_reports_progress_and_exports_secret_free_json(tmp_path: Path)
         m_arman.return_value = DiscoveredClient(
             client_id="arman_vpn",
             display_name="Arman VPN",
+            status="not_detected",
+            confidence="none",
+        )
+        m_pattn.return_value = DiscoveredClient(
+            client_id="pattn",
+            display_name="PattN",
             status="not_detected",
             confidence="none",
         )

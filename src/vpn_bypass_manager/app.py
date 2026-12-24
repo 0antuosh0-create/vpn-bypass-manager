@@ -65,10 +65,22 @@ def main(data_dir: Path | None = None, argv: list[str] | None = None) -> int:
             eidx = args.index("--exceptions-file")
             if eidx + 1 < len(args):
                 exceptions_file = Path(args[eidx + 1])
+        exe_name = "v2rayN.exe"
+        if "--exe-name" in args:
+            xidx = args.index("--exe-name")
+            if xidx + 1 < len(args):
+                exe_name = args[xidx + 1]
+        display_name = "PattN" if exe_name == "PattN.exe" else "v2rayN"
+        extra_cores = ("aether.exe", "p-xray-p.exe") if exe_name == "PattN.exe" else ()
         from vpn_bypass_manager.adapters.elevation import restart_v2rayn_elevated_worker
 
         ok, _msg = restart_v2rayn_elevated_worker(
-            target_dir, result_file=result_file, exceptions_file=exceptions_file
+            target_dir,
+            result_file=result_file,
+            exceptions_file=exceptions_file,
+            exe_name=exe_name,
+            display_name=display_name,
+            extra_core_imgs=extra_cores,
         )
         return 0 if ok else 1
 

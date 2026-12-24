@@ -438,9 +438,10 @@ class MainWindow(QMainWindow):
         sb_bar.setContentsMargins(18, 7, 18, 7)
         sb_bar.setSpacing(10)
         self.sync_banner_lbl = make_rtl_label("", word_wrap=True)
+        self._restart_banner_client_id = "v2rayn"
         self.sync_banner_action_btn = QPushButton("راه‌اندازی مجدد v2rayN (UAC)")
         self.sync_banner_action_btn.setObjectName("PrimaryButton")
-        self.sync_banner_action_btn.clicked.connect(lambda: self._on_restart_client("v2rayn"))
+        self.sync_banner_action_btn.clicked.connect(lambda: self._on_restart_client(self._restart_banner_client_id))
         self.sync_banner_action_btn.hide()
         self.sync_banner_dismiss_btn = QPushButton("بستن")
         self.sync_banner_dismiss_btn.setObjectName("GhostButton")
@@ -819,10 +820,16 @@ class MainWindow(QMainWindow):
 
         restart_drifts = [d for d in self._last_drifts if d.needs_restart]
         if restart_drifts:
+            fork_restart = [d for d in restart_drifts if d.client_id in ("v2rayn", "pattn")]
+            if fork_restart:
+                target = fork_restart[0]
+                self._restart_banner_client_id = target.client_id
+                self.sync_banner_action_btn.setText(f"راه‌اندازی مجدد {target.display_name} (UAC)")
+            names = "، ".join(d.display_name for d in restart_drifts)
             self._show_sync_banner(
-                "قوانین در فایل ذخیره شده‌اند، اما v2rayN برای اعمال زنده نیاز به راه‌اندازی مجدد دارد.",
+                f"قوانین در فایل ذخیره شده‌اند، اما {names} برای اعمال زنده نیاز به راه‌اندازی مجدد دارد.",
                 kind="warn",
-                show_restart_btn=any(d.client_id == "v2rayn" for d in restart_drifts),
+                show_restart_btn=bool(fork_restart),
             )
 
     def _show_sync_banner(
@@ -995,7 +1002,7 @@ class MainWindow(QMainWindow):
         notices: list[str] = []
         has_error = False
         has_skipped_warn = False
-        needs_v2_restart = False
+        needs_fork_restart: list[tuple[str, str]] = []
         all_verified = True
         for r in results:
             prefix = "[رد شد]" if r.skipped else ("[موفق]" if r.success else "[خطا]")
@@ -1004,8 +1011,8 @@ class MainWindow(QMainWindow):
                 all_verified = False
             if r.skipped and r.warnings:
                 has_skipped_warn = True
-            if r.restart_required and r.client_id == "v2rayn":
-                needs_v2_restart = True
+            if r.restart_required and r.client_id in ("v2rayn", "pattn"):
+                needs_fork_restart.append((r.client_id, r.display_name))
             if r.verified is False:
                 all_verified = False
             ver_tag = " (تأییدشده)" if r.verified is True else (" (نیاز به بررسی)" if r.verified is False else "")
@@ -1039,21 +1046,25 @@ class MainWindow(QMainWindow):
         if has_error:
             self._show_sync_banner("همگام‌سازی با خطا مواجه شد. جزئیات را در بخش گزارش بررسی کنید.", kind="err")
             self.show_toast("همگام‌سازی با خطا مواجه شد.", kind="err", duration_ms=4500)
-        elif needs_v2_restart:
+        elif needs_fork_restart:
+            first_cid, first_name = needs_fork_restart[0]
+            self._restart_banner_client_id = first_cid
+            self.sync_banner_action_btn.setText(f"راه‌اندازی مجدد {first_name} (UAC)")
+            r_names = "، ".join(n for _, n in needs_fork_restart)
             self._show_sync_banner(
-                "قوانین ذخیره و تأیید شدند؛ برای بارگذاری زنده در v2rayN نیاز به راه‌اندازی مجدد (UAC) است.",
+                f"قوانین ذخیره و تأیید شدند؛ برای بارگذاری زنده در {r_names} نیاز به راه‌اندازی مجدد (UAC) است.",
                 kind="warn",
                 show_restart_btn=True,
             )
-            self.show_toast("قوانین ذخیره شد؛ راه‌اندازی مجدد v2rayN لازم است.", kind="warn", duration_ms=4200)
+            self.show_toast(f"قوانین ذخیره شد؛ راه‌اندازی مجدد {r_names} لازم است.", kind="warn", duration_ms=4200)
         elif all_verified and results:
             self._show_sync_banner("همگام‌سازی انجام شد و با بررسی مجدد تأیید شد.", kind="ok")
             self.show_toast("همگام‌سازی انجام و تأیید شد.", kind="ok")
 
         self.refresh_all()
 
-        if needs_v2_restart and self.registry.settings.auto_restart_v2rayn_uac:
-            self._on_restart_client("v2rayn")
+        if needs_fork_restart and self.registry.settings.auto_restart_v2rayn_uac:
+            self._on_restart_client(needs_fork_restart[0][0])
             return
 
         if has_error or has_skipped_warn:

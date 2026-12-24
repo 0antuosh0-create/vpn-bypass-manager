@@ -109,32 +109,37 @@ def _resolve_lnk_target(lnk_path: Path) -> Path | None:
     return None
 
 
-def _discover_v2rayn_dir() -> Path | None:
-    """Locate v2rayN installation folder safely."""
+def _discover_v2rayn_dir(
+    exe_name: str = "v2rayN.exe",
+    lnk_glob: str = "*v2rayN*.lnk",
+    folder_glob: str = "v2rayN*",
+) -> Path | None:
+    """Locate v2rayN (or fork such as PattN) installation folder safely."""
     candidates: list[Path] = []
     home = Path.home()
+    stem = Path(exe_name).stem
     for base in [
         home / "Desktop",
         home / "Downloads",
         home / "Documents",
-        Path("C:/v2rayN"),
-        Path("C:/Program Files/v2rayN"),
+        Path(f"C:/{stem}"),
+        Path(f"C:/Program Files/{stem}"),
     ]:
         if not base.exists():
             continue
-        if (base / "v2rayN.exe").exists():
+        if (base / exe_name).exists():
             candidates.append(base)
-        for lnk in base.glob("*v2rayN*.lnk"):
+        for lnk in base.glob(lnk_glob):
             resolved = _resolve_lnk_target(lnk)
-            if resolved:
+            if resolved and (resolved / exe_name).exists():
                 candidates.append(resolved)
         try:
             for sub in base.iterdir():
-                if sub.is_dir() and (sub / "v2rayN.exe").exists():
+                if sub.is_dir() and (sub / exe_name).exists():
                     candidates.append(sub)
                 elif sub.is_dir():
-                    for sub2 in sub.glob("v2rayN*"):
-                        if sub2.is_dir() and (sub2 / "v2rayN.exe").exists():
+                    for sub2 in sub.glob(folder_glob):
+                        if sub2.is_dir() and (sub2 / exe_name).exists():
                             candidates.append(sub2)
         except OSError:
             pass
@@ -196,6 +201,12 @@ class V2RayNAdapter(VpnClientAdapter):
 
     client_id = "v2rayn"
     display_name = "v2rayN"
+    exe_name = "v2rayN.exe"
+    lnk_glob = "*v2rayN*.lnk"
+    folder_glob = "v2rayN*"
+    core_exes: tuple[str, ...] = ("xray.exe", "sing-box.exe", "mihomo.exe")
+    require_gui_config_for_installed: bool = True
+    strict_own_process_only: bool = False
     supports_domain_bypass = True
     supports_process_bypass = True
 
@@ -210,7 +221,11 @@ class V2RayNAdapter(VpnClientAdapter):
         # Never permanently cache None or a vanished directory (e.g., remounted drive E:)
         if self._cached_dir is not None and self._cached_dir.exists():
             return self._cached_dir
-        self._cached_dir = _discover_v2rayn_dir()
+        self._cached_dir = _discover_v2rayn_dir(
+            exe_name=self.exe_name,
+            lnk_glob=self.lnk_glob,
+            folder_glob=self.folder_glob,
+        )
         return self._cached_dir
 
     @property
@@ -284,19 +299,29 @@ class V2RayNAdapter(VpnClientAdapter):
         self,
         process_snapshot: dict[str, list[int]] | None = None,
     ) -> tuple[bool, bool, bool]:
-        """Returns (v2rayn_running, core_running, elevated)."""
-        pids = find_running_pids(
-            ["v2rayN.exe", "xray.exe", "sing-box.exe", "mihomo.exe"],
-            process_snapshot=process_snapshot,
-        )
-        v2_pids = pids.get("v2rayn.exe", [])
-        core_pids = (
-            pids.get("xray.exe", [])
-            + pids.get("sing-box.exe", [])
-            + pids.get("mihomo.exe", [])
-        )
-        elevated = any(is_pid_elevated_or_inaccessible(pid) for pid in v2_pids)
-        return bool(v2_pids), bool(core_pids), elevated
+        """Returns (gui_running, core_running, elevated)."""
+        names = [self.exe_name, *self.core_exes]
+        pids = find_running_pids(names, process_snapshot=process_snapshot)
+        gui_pids = pids.get(self.exe_name.lower(), [])
+        core_pids: list[int] = []
+        for cexe in self.core_exes:
+            core_pids.extend(pids.get(cexe.lower(), []))
+        if self.strict_own_process_only:
+            if not gui_pids:
+                return False, False, False
+            # Avoid blaming another fork's xray.exe/sing-box.exe when PattN is open without its own core
+            from vpn_bypass_manager.adapters.elevation import _get_process_executable_path
+
+            base_prefix = (str(self.base_dir).lower().rstrip("\\") + "\\") if self.base_dir else ""
+            if base_prefix and core_pids:
+                own_core_pids = []
+                for pid in core_pids:
+                    exe_path = _get_process_executable_path(pid).lower()
+                    if exe_path and exe_path.startswith(base_prefix):
+                        own_core_pids.append(pid)
+                core_pids = own_core_pids
+        elevated = any(is_pid_elevated_or_inaccessible(pid) for pid in gui_pids)
+        return bool(gui_pids), bool(core_pids), elevated
 
     def read_bypass_programs(self) -> list[str]:
         """Return executable filenames currently routed direct in active RoutingItem."""
@@ -332,11 +357,13 @@ class V2RayNAdapter(VpnClientAdapter):
         self,
         process_snapshot: dict[str, list[int]] | None = None,
     ) -> bool:
-        """Return True if binConfigs/config.json was modified after the running xray/sing-box core started."""
+        """Return True if binConfigs/config.json was modified after the running core started."""
         if not self.bin_config_path or not self.bin_config_path.exists():
             return False
-        pids = find_running_pids(["xray.exe", "sing-box.exe", "mihomo.exe"], process_snapshot=process_snapshot)
-        core_pids = pids.get("xray.exe", []) + pids.get("sing-box.exe", []) + pids.get("mihomo.exe", [])
+        pids = find_running_pids(list(self.core_exes), process_snapshot=process_snapshot)
+        core_pids: list[int] = []
+        for cexe in self.core_exes:
+            core_pids.extend(pids.get(cexe.lower(), []))
         if not core_pids:
             return False
         try:
@@ -355,7 +382,10 @@ class V2RayNAdapter(VpnClientAdapter):
         process_snapshot: dict[str, list[int]] | None = None,
     ) -> ClientStatus:
         managed = managed_domains or set()
-        installed = bool(self.db_path and self.db_path.exists() and self.gui_config_path and self.gui_config_path.exists())
+        if self.require_gui_config_for_installed:
+            installed = bool(self.db_path and self.db_path.exists() and self.gui_config_path and self.gui_config_path.exists())
+        else:
+            installed = bool(self.db_path and self.db_path.exists())
         v2_running, core_running, elevated = self._is_running_info(process_snapshot=process_snapshot)
         gui_cfg = self._read_gui_config()
         active_row = self._read_active_routing_row()
@@ -389,7 +419,7 @@ class V2RayNAdapter(VpnClientAdapter):
                     if parsed:
                         entries.append(parsed)
         elif installed:
-            warnings.append("هیچ پروفایل مسیریابی فعالی (isActive=1) در v2rayN انتخاب نشده است.")
+            warnings.append(f"هیچ پروفایل مسیریابی فعالی (isActive=1) در {self.display_name} انتخاب نشده است.")
 
         managed_count = sum(1 for e in entries if e.is_managed)
 
@@ -400,7 +430,7 @@ class V2RayNAdapter(VpnClientAdapter):
             if v2_running and self.bin_config_path and self.bin_config_path.exists():
                 bin_cfg = self._read_bin_config()
                 if bin_cfg is None:
-                    warnings.append("فایل binConfigs/config.json در v2rayN قابل خواندن نیست.")
+                    warnings.append(f"فایل binConfigs/config.json در {self.display_name} قابل خواندن نیست.")
                 else:
                     bin_domains: set[str] = set()
                     for r in bin_cfg.get("routing", {}).get("rules", []):
@@ -412,29 +442,31 @@ class V2RayNAdapter(VpnClientAdapter):
                     if not managed.issubset(bin_domains):
                         restart_required = True
                         warnings.append(
-                            "پایگاه داده v2rayN به‌روز شده است، اما برنامه در حال اجراست و برای بارگذاری قوانین جدید نیاز به راه‌اندازی مجدد دارد."
+                            f"پایگاه داده {self.display_name} به‌روز شده است، اما برنامه در حال اجراست و برای بارگذاری قوانین جدید نیاز به راه‌اندازی مجدد دارد."
                         )
                 if not restart_required and self._config_newer_than_running_core(process_snapshot=process_snapshot):
                     restart_required = True
                     warnings.append(
-                        "تنظیمات v2rayN پس از شروع هسته فعلی تغییر کرده‌اند (مثلاً قوانین دانلود یا BitTorrent)؛ برای اعمال زنده نیاز به راه‌اندازی مجدد است."
+                        f"تنظیمات {self.display_name} پس از شروع هسته فعلی تغییر کرده‌اند (مثلاً قوانین دانلود یا BitTorrent)؛ برای اعمال زنده نیاز به راه‌اندازی مجدد است."
                     )
 
             if v2_running:
                 if elevated:
-                    notes = "v2rayN با دسترسی Administrator در حال اجراست؛ تغییرات guiNDB.db ذخیره می‌شوند اما برای اعمال نهایی باید v2rayN را دستی ببندید و دوباره باز کنید."
+                    notes = f"{self.display_name} با دسترسی Administrator در حال اجراست؛ تغییرات guiNDB.db ذخیره می‌شوند اما برای اعمال نهایی باید {self.display_name} را مجدداً راه‌اندازی کنید."
                 else:
-                    notes = "v2rayN در حال اجراست؛ برای جلوگیری از بازنویسی تنظیمات در حافظه، استثناهای System Proxy پس از بستن برنامه کامل می‌شوند."
+                    notes = f"{self.display_name} در حال اجراست؛ برای جلوگیری از بازنویسی تنظیمات در حافظه، استثناهای System Proxy پس از بستن برنامه کامل می‌شوند."
+            elif gui_cfg is None and not self.require_gui_config_for_installed:
+                notes = f"{self.display_name} نصب شده است؛ فایل guiNConfig.json پس از اولین ذخیره/خروج برنامه ساخته می‌شود."
             else:
-                notes = "v2rayN بسته است؛ همه فایل‌های مسیریابی و استثناها به‌صورت امن همگام‌سازی می‌شوند."
+                notes = f"{self.display_name} بسته است؛ همه فایل‌های مسیریابی و استثناها به‌صورت امن همگام‌سازی می‌شوند."
         else:
-            notes = "v2rayN در مسیر پیش‌فرض یافت نشد."
+            notes = f"{self.display_name} در مسیر پیش‌فرض یافت نشد."
 
         return ClientStatus(
             client_id=self.client_id,
             display_name=self.display_name,
             installed=installed,
-            running=v2_running or core_running,
+            running=v2_running if self.strict_own_process_only else (v2_running or core_running),
             connected=connected,
             supports_domain_bypass=True,
             supports_process_bypass=True,
@@ -690,7 +722,7 @@ class V2RayNAdapter(VpnClientAdapter):
                 display_name=self.display_name,
                 success=False,
                 skipped=True,
-                message="پایگاه داده v2rayN یافت نشد.",
+                message=f"پایگاه داده {self.display_name} یافت نشد.",
             )
 
         active_row = self._read_active_routing_row()
@@ -699,7 +731,7 @@ class V2RayNAdapter(VpnClientAdapter):
                 client_id=self.client_id,
                 display_name=self.display_name,
                 success=False,
-                message="پروفایل مسیریابی فعال در v2rayN یافت نشد؛ به پروفایل‌های غیرفعال دست زده نشد.",
+                message=f"پروفایل مسیریابی فعال در {self.display_name} یافت نشد؛ به پروفایل‌های غیرفعال دست زده نشد.",
             )
 
         row_id, row_remarks, _, rules_list = active_row
@@ -879,31 +911,32 @@ class V2RayNAdapter(VpnClientAdapter):
         tun_on = bool(gui_cfg.get("TunModeItem", {}).get("EnableTun", False)) if gui_cfg else False
         if desired_apps and not tun_on:
             warnings.append(
-                "حالت TUN در v2rayN غیرفعال است؛ قوانین فرآیندی دانلود منیجرها (TCP/UDP) فقط در حالت TUN عمل می‌کنند."
+                f"حالت TUN در {self.display_name} غیرفعال است؛ قوانین فرآیندی دانلود منیجرها (TCP/UDP) فقط در حالت TUN عمل می‌کنند."
             )
 
-        # Protect in-memory guiNConfig.json when v2rayN is actively running!
+        # Protect in-memory guiNConfig.json when client is actively running!
         v2_running, _, elevated = self._is_running_info()
         restart_required = False
         if v2_running:
             restart_required = True
             if elevated:
                 warnings.append(
-                    "v2rayN با دسترسی Administrator باز است. برای جلوگیری از بازنویسی تنظیمات در حافظه، فایل guiNConfig.json تغییر داده نشد؛ لطفاً پس از بستن v2rayN یک‌بار همگام‌سازی را بزنید یا برنامه را با دسترسی مدیر باز کنید."
+                    f"{self.display_name} با دسترسی Administrator باز است. برای جلوگیری از بازنویسی تنظیمات در حافظه، فایل guiNConfig.json تغییر داده نشد؛ لطفاً پس از بستن {self.display_name} یک‌بار همگام‌سازی را بزنید یا برنامه را مجدداً راه‌اندازی کنید."
                 )
             else:
                 warnings.append(
-                    "v2rayN در حال اجراست؛ قانون در پایگاه داده ذخیره شد اما برای اعمال در حافظه برنامه و بروزرسانی استثناهای System Proxy نیاز به راه‌اندازی مجدد v2rayN است."
+                    f"{self.display_name} در حال اجراست؛ قانون در پایگاه داده ذخیره شد اما برای اعمال در حافظه برنامه و بروزرسانی استثناهای System Proxy نیاز به راه‌اندازی مجدد {self.display_name} است."
                 )
-            msg = f"پروفایل فعال ({row_remarks}) در guiNDB.db به‌روز شد؛ برای اعمال کامل، v2rayN را مجدداً راه‌اندازی کنید."
+            msg = f"پروفایل فعال ({row_remarks}) در guiNDB.db به‌روز شد؛ برای اعمال کامل، {self.display_name} را مجدداً راه‌اندازی کنید."
         else:
             self._update_system_proxy_exceptions(enabled_rules, tokens_to_remove)
-            if self.gui_config_path:
+            if self.gui_config_path and self.gui_config_path.exists():
                 modified_files.append(str(self.gui_config_path))
             msg = f"قوانین در پروفایل فعال ({row_remarks}) و SystemProxyExceptions ذخیره شدند."
 
         logger.info(
-            "v2rayN synced %d domain rules, %d download apps, bt_direct=%s (v2_running=%s, elevated=%s)",
+            "%s synced %d domain rules, %d download apps, bt_direct=%s (running=%s, elevated=%s)",
+            self.display_name,
             len(enabled_rules),
             len(desired_apps),
             route_bittorrent_direct,
@@ -1042,15 +1075,15 @@ class V2RayNAdapter(VpnClientAdapter):
 
         v2_running, _, elevated = self._is_running_info()
         if not v2_running:
-            if self.base_dir and (self.base_dir / "v2rayN.exe").exists():
-                return (True, "v2rayN آماده اجراست.")
-            return (False, "فایل اجرایی v2rayN.exe یافت نشد.")
+            if self.base_dir and (self.base_dir / self.exe_name).exists():
+                return (True, f"{self.display_name} آماده اجراست.")
+            return (False, f"فایل اجرایی {self.exe_name} یافت نشد.")
         if elevated and not is_current_process_admin():
             return (
                 True,
-                "v2rayN با دسترسی Administrator در حال اجراست. با تأیید شما، پنجره رسمی UAC ویندوز برای راه‌اندازی مجدد امن باز می‌شود.",
+                f"{self.display_name} با دسترسی Administrator در حال اجراست. با تأیید شما، پنجره رسمی UAC ویندوز برای راه‌اندازی مجدد امن باز می‌شود.",
             )
-        return (True, "v2rayN را می‌توان با تأیید شما بست و دوباره اجرا کرد.")
+        return (True, f"{self.display_name} را می‌توان با تأیید شما بست و دوباره اجرا کرد.")
 
     def restart_client(self, pending_exceptions: dict | None = None) -> tuple[bool, str]:
         from vpn_bypass_manager.adapters.elevation import (
@@ -1060,12 +1093,16 @@ class V2RayNAdapter(VpnClientAdapter):
         )
         from vpn_bypass_manager.core.registry import atomic_write_json
 
-        if not self.base_dir or not (self.base_dir / "v2rayN.exe").exists():
-            return (False, "فایل اجرایی v2rayN.exe یافت نشد.")
+        if not self.base_dir or not (self.base_dir / self.exe_name).exists():
+            return (False, f"فایل اجرایی {self.exe_name} یافت نشد.")
+        extra_cores = tuple(c for c in self.core_exes if c not in ("xray.exe", "sing-box.exe", "mihomo.exe"))
         v2_running, _, elevated = self._is_running_info()
         if v2_running and elevated and not is_current_process_admin():
             return launch_elevated_v2rayn_restart(
-                self.base_dir, pending_exceptions=pending_exceptions
+                self.base_dir,
+                pending_exceptions=pending_exceptions,
+                exe_name=self.exe_name,
+                display_name=self.display_name,
             )
         if pending_exceptions is not None:
             fd, tmp_exc = tempfile.mkstemp(prefix="vbm_exc_", suffix=".json")
@@ -1073,10 +1110,21 @@ class V2RayNAdapter(VpnClientAdapter):
             exc_path = Path(tmp_exc)
             try:
                 atomic_write_json(exc_path, pending_exceptions)
-                return restart_v2rayn_elevated_worker(self.base_dir, exceptions_file=exc_path)
+                return restart_v2rayn_elevated_worker(
+                    self.base_dir,
+                    exceptions_file=exc_path,
+                    exe_name=self.exe_name,
+                    display_name=self.display_name,
+                    extra_core_imgs=extra_cores,
+                )
             finally:
                 try:
                     exc_path.unlink(missing_ok=True)
                 except OSError:
                     pass
-        return restart_v2rayn_elevated_worker(self.base_dir)
+        return restart_v2rayn_elevated_worker(
+            self.base_dir,
+            exe_name=self.exe_name,
+            display_name=self.display_name,
+            extra_core_imgs=extra_cores,
+        )

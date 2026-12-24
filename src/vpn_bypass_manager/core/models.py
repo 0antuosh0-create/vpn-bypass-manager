@@ -326,6 +326,7 @@ class AppSettings:
     verify_live_socket: bool = True
     arman_user_data_dir: str = ""
     v2rayn_dir: str = ""
+    pattn_dir: str = ""
     setup_completed: bool = False
     disabled_clients: list[str] = field(default_factory=list)
 
@@ -342,6 +343,7 @@ class AppSettings:
             verify_live_socket=bool(data.get("verify_live_socket", True)),
             arman_user_data_dir=str(data.get("arman_user_data_dir", "")),
             v2rayn_dir=str(data.get("v2rayn_dir", "")),
+            pattn_dir=str(data.get("pattn_dir", "")),
             setup_completed=bool(data.get("setup_completed", False)),
             disabled_clients=list(data.get("disabled_clients", [])),
         )

@@ -102,12 +102,17 @@ def _validate_temp_json_path(path: Path | None, expected_prefix: str) -> Path | 
         return None
 
 
-def _is_valid_v2rayn_dir(v2rayn_dir: Path) -> bool:
-    """Verify target directory is a genuine v2rayN installation before elevated actions."""
+_ALLOWED_FORK_EXES = {"v2rayN.exe", "PattN.exe"}
+
+
+def _is_valid_v2rayn_dir(v2rayn_dir: Path, exe_name: str = "v2rayN.exe") -> bool:
+    """Verify target directory is a genuine v2rayN/PattN installation before elevated actions."""
+    if exe_name not in _ALLOWED_FORK_EXES:
+        return False
     try:
         if not v2rayn_dir.is_dir():
             return False
-        exe = v2rayn_dir / "v2rayN.exe"
+        exe = v2rayn_dir / exe_name
         db = v2rayn_dir / "guiConfigs" / "guiNDB.db"
         if not (exe.is_file() and db.is_file()):
             return False
@@ -122,26 +127,35 @@ def restart_v2rayn_elevated_worker(
     v2rayn_dir: Path,
     result_file: Path | None = None,
     exceptions_file: Path | None = None,
+    exe_name: str = "v2rayN.exe",
+    display_name: str = "v2rayN",
+    extra_core_imgs: tuple[str, ...] = (),
 ) -> tuple[bool, str]:
     """
     Strictly scoped restart routine executed directly (when already Admin) or via UAC helper.
-    Validates v2rayN installation and TEMP-scoped JSON paths before performing any privileged action.
+    Validates v2rayN/PattN installation and TEMP-scoped JSON paths before performing any privileged action.
     """
     safe_result = _validate_temp_json_path(result_file, "vbm_uac_")
     safe_exc = _validate_temp_json_path(exceptions_file, "vbm_exc_")
 
-    resolved_dir = v2rayn_dir.resolve()
-    if not _is_valid_v2rayn_dir(resolved_dir):
-        res = (False, "مسیر انتخاب‌شده یک نصب معتبر v2rayN نیست (فایل v2rayN.exe یا guiNDB.db یافت نشد).")
+    if exe_name not in _ALLOWED_FORK_EXES:
+        res = (False, f"نام فایل اجرایی مجاز نیست: {exe_name}")
         _write_result(safe_result, res)
         return res
-    exe = resolved_dir / "v2rayN.exe"
+
+    resolved_dir = v2rayn_dir.resolve()
+    if not _is_valid_v2rayn_dir(resolved_dir, exe_name=exe_name):
+        res = (False, f"مسیر انتخاب‌شده یک نصب معتبر {display_name} نیست (فایل {exe_name} یا guiNDB.db یافت نشد).")
+        _write_result(safe_result, res)
+        return res
+    exe = resolved_dir / exe_name
 
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     dir_prefix = str(resolved_dir).lower().rstrip("\\") + "\\"
+    exe_low = exe_name.lower()
     old_v2_pids = {
         pid
-        for pid in find_running_pids(["v2rayN.exe"]).get("v2rayn.exe", [])
+        for pid in find_running_pids([exe_name]).get(exe_low, [])
         if (p := _get_process_executable_path(pid).lower()) == "" or p.startswith(dir_prefix)
     }
 
@@ -157,18 +171,22 @@ def restart_v2rayn_elevated_worker(
     for _ in range(16):
         alive_target = [
             pid
-            for pid in find_running_pids(["v2rayN.exe"]).get("v2rayn.exe", [])
+            for pid in find_running_pids([exe_name]).get(exe_low, [])
             if pid in old_v2_pids
         ]
         if not alive_target:
             break
         time.sleep(0.25)
 
-    # Force-kill only lingering v2rayN.exe / xray.exe belonging to this folder
-    for img in ("v2rayN.exe", "xray.exe"):
+    # Force-kill only lingering GUI/core processes belonging to this folder
+    kill_imgs = tuple(dict.fromkeys((exe_name, "xray.exe", "sing-box.exe", "mihomo.exe", *extra_core_imgs)))
+    for img in kill_imgs:
         for pid in find_running_pids([img]).get(img.lower(), []):
             path = _get_process_executable_path(pid).lower()
             if path and not path.startswith(dir_prefix):
+                continue
+            # Never blind-kill an unrelated core process when its path cannot be read
+            if img.lower() != exe_low and not path:
                 continue
             subprocess.run(
                 ["taskkill", "/PID", str(pid), "/F"],
@@ -193,15 +211,15 @@ def restart_v2rayn_elevated_worker(
             creationflags=detached_flags,
         )
     except OSError as exc:
-        res = (False, f"اجرای مجدد v2rayN ناموفق بود: {exc}")
+        res = (False, f"اجرای مجدد {display_name} ناموفق بود: {exc}")
         _write_result(safe_result, res)
         return res
 
-    # Verify the new v2rayN.exe stays alive (up to 6s)
+    # Verify the new process stays alive (up to 6s)
     new_alive = False
     for _ in range(12):
         time.sleep(0.5)
-        cur_pids = set(find_running_pids(["v2rayN.exe"]).get("v2rayn.exe", []))
+        cur_pids = set(find_running_pids([exe_name]).get(exe_low, []))
         if proc.pid in cur_pids or (cur_pids - old_v2_pids):
             new_alive = True
             break
@@ -211,12 +229,12 @@ def restart_v2rayn_elevated_worker(
     if not new_alive:
         res = (
             False,
-            "v2rayN بسته شد اما فرآیند جدید آن پس از اجرا فعال باقی نماند. لطفاً v2rayN را بررسی کنید.",
+            f"{display_name} بسته شد اما فرآیند جدید آن پس از اجرا فعال باقی نماند. لطفاً {display_name} را بررسی کنید.",
         )
         _write_result(safe_result, res)
         return res
 
-    msg = "v2rayN با موفقیت بسته و مجدداً راه‌اندازی شد."
+    msg = f"{display_name} با موفقیت بسته و مجدداً راه‌اندازی شد."
     if exc_note:
         msg = f"{msg} {exc_note}"
     res = (True, msg)
@@ -237,6 +255,7 @@ def _build_helper_command(
     v2rayn_dir: Path,
     result_file: Path,
     exceptions_file: Path | None = None,
+    exe_name: str = "v2rayN.exe",
 ) -> tuple[str, str, str]:
     """Build (executable, arguments, cwd) for invoking our strictly scoped elevated helper."""
     extra_args = [
@@ -245,6 +264,8 @@ def _build_helper_command(
         "--result-file",
         str(result_file),
     ]
+    if exe_name != "v2rayN.exe":
+        extra_args.extend(["--exe-name", exe_name])
     if exceptions_file is not None:
         extra_args.extend(["--exceptions-file", str(exceptions_file)])
 
@@ -266,12 +287,15 @@ def launch_elevated_v2rayn_restart(
     v2rayn_dir: Path,
     timeout_s: float = 30.0,
     pending_exceptions: dict | None = None,
+    exe_name: str = "v2rayN.exe",
+    display_name: str = "v2rayN",
 ) -> tuple[bool, str]:
     """
-    Request legitimate Windows UAC elevation (ShellExecuteW 'runas') to restart elevated v2rayN.
+    Request legitimate Windows UAC elevation (ShellExecuteW 'runas') to restart elevated v2rayN/PattN.
     Optionally updates SystemProxyExceptions cleanly during the stopped window.
     Never bypasses UAC; returns a clear Persian error if the user declines the prompt.
     """
+    extra_cores = ("aether.exe", "p-xray-p.exe") if exe_name == "PattN.exe" else ()
     exc_path: Path | None = None
     if pending_exceptions is not None:
         fd_e, tmp_exc = tempfile.mkstemp(prefix="vbm_exc_", suffix=".json")
@@ -281,20 +305,28 @@ def launch_elevated_v2rayn_restart(
 
     try:
         if is_current_process_admin():
-            return restart_v2rayn_elevated_worker(v2rayn_dir, exceptions_file=exc_path)
+            return restart_v2rayn_elevated_worker(
+                v2rayn_dir,
+                exceptions_file=exc_path,
+                exe_name=exe_name,
+                display_name=display_name,
+                extra_core_imgs=extra_cores,
+            )
 
         fd, tmp_name = tempfile.mkstemp(prefix="vbm_uac_", suffix=".json")
         os.close(fd)
         result_path = Path(tmp_name)
         try:
             result_path.unlink(missing_ok=True)
-            exe, args, cwd = _build_helper_command(v2rayn_dir, result_path, exceptions_file=exc_path)
+            exe, args, cwd = _build_helper_command(
+                v2rayn_dir, result_path, exceptions_file=exc_path, exe_name=exe_name
+            )
             rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, args, cwd, _SW_SHOWNORMAL)
             if rc <= 32:
                 if rc == 5:
                     return (
                         False,
-                        "درخواست دسترسی مدیر (UAC) توسط کاربر لغو یا رد شد؛ v2rayN راه‌اندازی مجدد نشد.",
+                        f"درخواست دسترسی مدیر (UAC) توسط کاربر لغو یا رد شد؛ {display_name} راه‌اندازی مجدد نشد.",
                     )
                 return (
                     False,
@@ -314,7 +346,7 @@ def launch_elevated_v2rayn_restart(
 
             return (
                 False,
-                "پاسخ فرآیند راه‌اندازی مجدد (UAC) در زمان مقرر دریافت نشد. وضعیت v2rayN را بررسی کنید.",
+                f"پاسخ فرآیند راه‌اندازی مجدد (UAC) در زمان مقرر دریافت نشد. وضعیت {display_name} را بررسی کنید.",
             )
         except Exception as exc:
             logger.exception("UAC restart launch failed")

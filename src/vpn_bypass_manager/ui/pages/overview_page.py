@@ -101,9 +101,10 @@ class OverviewPage(QWidget):
         attn_text_col.addWidget(self.attn_title)
         attn_text_col.addWidget(self.attn_body)
         attn_lay.addLayout(attn_text_col, 1)
+        self._attn_restart_client_id = "v2rayn"
         self.attn_restart_btn = QPushButton("راه‌اندازی مجدد v2rayN (UAC)")
         self.attn_restart_btn.setObjectName("PrimaryButton")
-        self.attn_restart_btn.clicked.connect(lambda: self.restart_client_requested.emit("v2rayn"))
+        self.attn_restart_btn.clicked.connect(lambda: self.restart_client_requested.emit(self._attn_restart_client_id))
         attn_lay.addWidget(self.attn_restart_btn)
         self.attn_frame.hide()
         body_lay.addWidget(self.attn_frame)
@@ -362,7 +363,11 @@ class OverviewPage(QWidget):
                 "راه‌اندازی مجدد برای اعمال تغییرات لازم است" if restart_clients else "مواردی نیازمند بررسی است"
             )
             self.attn_body.setText("\n".join(warn_lines[:4]))
-            self.attn_restart_btn.setVisible(any(s.client_id == "v2rayn" for s in restart_clients))
+            fork_restarts = [s for s in restart_clients if s.client_id in ("v2rayn", "pattn")]
+            if fork_restarts:
+                self._attn_restart_client_id = fork_restarts[0].client_id
+                self.attn_restart_btn.setText(f"راه‌اندازی مجدد {fork_restarts[0].display_name} (UAC)")
+            self.attn_restart_btn.setVisible(bool(fork_restarts))
             self.attn_frame.show()
         else:
             self.attn_frame.hide()

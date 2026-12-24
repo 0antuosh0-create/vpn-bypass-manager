@@ -79,6 +79,7 @@ def test_discovery_matrix_arman_custom_v2rayn_and_portable_v2rayn(tmp_path: Path
     with (
         patch("vpn_bypass_manager.core.discovery.snapshot_running_processes", return_value={}),
         patch("vpn_bypass_manager.core.discovery.get_readonly_adapters", return_value=[]),
+        patch("vpn_bypass_manager.core.discovery._discover_pattn_dir", return_value=None),
         patch("vpn_bypass_manager.core.discovery.query_windows_adapter_metadata", return_value={}),
         patch("vpn_bypass_manager.core.discovery._find_uninstall_registry_dirs", return_value=[]),
     ):
@@ -105,6 +106,7 @@ def test_discovery_matrix_arman_custom_v2rayn_and_portable_v2rayn(tmp_path: Path
         patch("vpn_bypass_manager.core.discovery.snapshot_running_processes", return_value={}),
         patch("vpn_bypass_manager.core.discovery.get_readonly_adapters", return_value=[]),
         patch("vpn_bypass_manager.core.discovery._discover_v2rayn_dir", return_value=portable_v2),
+        patch("vpn_bypass_manager.core.discovery._discover_pattn_dir", return_value=None),
         patch("vpn_bypass_manager.core.discovery.query_windows_adapter_metadata", return_value={}),
         patch("vpn_bypass_manager.core.discovery._find_uninstall_registry_dirs", return_value=[]),
     ):
@@ -137,6 +139,7 @@ def test_discovery_inaccessible_or_corrupt_configs_and_multiple_virtual_adapters
     with (
         patch("vpn_bypass_manager.core.discovery.snapshot_running_processes", return_value={}),
         patch("vpn_bypass_manager.core.discovery.get_readonly_adapters", return_value=[]),
+        patch("vpn_bypass_manager.core.discovery._discover_pattn_dir", return_value=None),
         patch("vpn_bypass_manager.core.discovery.query_windows_adapter_metadata", return_value=meta),
         patch("vpn_bypass_manager.core.discovery.psutil.net_if_stats", return_value={
             k: type("S", (), {"isup": True})() for k in meta
