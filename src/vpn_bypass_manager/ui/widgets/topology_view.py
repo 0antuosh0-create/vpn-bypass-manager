@@ -73,7 +73,7 @@ _CARD_MAX_H = 82.0
 _PAD_TOP = 36.0
 _PAD_BOTTOM = 30.0  # dedicated lower gutter for skip-column split-tunnel routing curve
 _VIEW_LOCKED_H = 408
-_INSP_LOCKED_W = 284
+_INSP_LOCKED_W = 264
 _INSP_COMPACT_H = 260
 
 
@@ -1109,7 +1109,7 @@ class NetworkTopologyView(QFrame):
 
         self._f_insp_title.setFamily(self.font().family())
         self._f_insp_sub.setFamily(self.font().family())
-        el_title = QFontMetrics(self._f_insp_title).elidedText(node.title, Qt.TextElideMode.ElideRight, 152)
+        el_title = QFontMetrics(self._f_insp_title).elidedText(node.title, Qt.TextElideMode.ElideRight, 138)
         self._insp_title.setText(el_title)
         self._insp_title.setToolTip(node.title)
 

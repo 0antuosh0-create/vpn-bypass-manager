@@ -310,7 +310,12 @@ class MainWindow(QMainWindow):
             from PySide6.QtGui import QIcon
 
             self.setWindowIcon(QIcon(str(ico)))
-        self.resize(1200, 760)
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            self.resize(min(1360, max(940, avail.width() - 48)), min(800, max(620, avail.height() - 48)))
+        else:
+            self.resize(1360, 800)
         self.setMinimumSize(940, 620)
 
         central = QWidget()
@@ -323,7 +328,7 @@ class MainWindow(QMainWindow):
         sidebar = QFrame()
         sidebar.setObjectName("Sidebar")
         sidebar.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        sidebar.setFixedWidth(228)
+        sidebar.setFixedWidth(216)
         sb_lay = QVBoxLayout(sidebar)
         sb_lay.setContentsMargins(12, 16, 12, 12)
         sb_lay.setSpacing(4)
