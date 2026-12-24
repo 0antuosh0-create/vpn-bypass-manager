@@ -20,7 +20,15 @@ from PySide6.QtWidgets import (
 
 from vpn_bypass_manager.core.backup_manager import BackupManager
 from vpn_bypass_manager.ui import fa_num, format_iso_short_fa
-from vpn_bypass_manager.ui.widgets.components import EmptyState, PageHeader, clear_table_clean, make_badge
+from vpn_bypass_manager.ui.widgets.components import (
+    ABS_RIGHT,
+    EmptyState,
+    PageHeader,
+    clear_table_clean,
+    make_badge,
+    make_rtl_label,
+    set_table_headers,
+)
 
 
 class BackupsPage(QWidget):
@@ -35,7 +43,7 @@ class BackupsPage(QWidget):
         self.backup_manager = backup_manager
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(20, 16, 20, 16)
+        root.setContentsMargins(24, 16, 24, 16)
         root.setSpacing(12)
 
         hdr = PageHeader(
@@ -52,12 +60,12 @@ class BackupsPage(QWidget):
         root.addWidget(hdr)
 
         self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels([
-            "زمان ایجاد",
-            "نوع / شرح عملیات",
-            "کلاینت‌ها",
-            "فایل‌ها",
-            "بازیابی",
+        set_table_headers(self.table, [
+            ("زمان ایجاد", Qt.AlignmentFlag.AlignRight),
+            ("نوع / شرح عملیات", Qt.AlignmentFlag.AlignRight),
+            ("کلاینت‌ها", Qt.AlignmentFlag.AlignRight),
+            ("فایل‌ها", Qt.AlignmentFlag.AlignCenter),
+            ("بازیابی", Qt.AlignmentFlag.AlignCenter),
         ])
         self.table.setAlternatingRowColors(True)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -96,7 +104,9 @@ class BackupsPage(QWidget):
             self.btn_undo.setEnabled(any(r.undoable and not r.is_baseline for r in records))
 
             for row_idx, rec in enumerate(records):
-                self.table.setItem(row_idx, 0, QTableWidgetItem(format_iso_short_fa(rec.created_at)))
+                ts_item = QTableWidgetItem(format_iso_short_fa(rec.created_at))
+                ts_item.setTextAlignment(ABS_RIGHT)
+                self.table.setItem(row_idx, 0, ts_item)
 
                 op_wrap = QWidget()
                 ol = QHBoxLayout(op_wrap)
@@ -105,14 +115,15 @@ class BackupsPage(QWidget):
                 if rec.is_baseline:
                     ol.addWidget(make_badge("پایه اولیه", "info"))
                 op_text = rec.operation or rec.backup_id
-                lbl = QLabel(op_text)
-                lbl.setWordWrap(True)
+                lbl = make_rtl_label(op_text, word_wrap=True)
                 lbl.setToolTip(op_text)
                 ol.addWidget(lbl, 1)
                 self.table.setCellWidget(row_idx, 1, op_wrap)
 
                 clients_txt = "، ".join(rec.clients) if rec.clients else "—"
-                self.table.setItem(row_idx, 2, QTableWidgetItem(clients_txt))
+                c_item = QTableWidgetItem(clients_txt)
+                c_item.setTextAlignment(ABS_RIGHT)
+                self.table.setItem(row_idx, 2, c_item)
 
                 existed_cnt = sum(1 for f in rec.files if f.existed)
                 cnt_item = QTableWidgetItem(fa_num(existed_cnt))
@@ -125,6 +136,7 @@ class BackupsPage(QWidget):
                 al.setSpacing(6)
 
                 btn_all = QPushButton("بازیابی کامل")
+                btn_all.setProperty("compact", True)
                 btn_all.setFixedWidth(104)
                 btn_all.clicked.connect(
                     lambda _c=False, bid=rec.backup_id: self._confirm_restore(
@@ -136,6 +148,7 @@ class BackupsPage(QWidget):
                 for cid in rec.clients:
                     label = "Arman VPN" if cid == "arman_vpn" else ("v2rayN" if cid == "v2rayn" else cid)
                     btn_c = QPushButton(label)
+                    btn_c.setProperty("compact", True)
                     btn_c.setMinimumWidth(108 if cid == "arman_vpn" else 80)
                     btn_c.clicked.connect(
                         lambda _c=False, bid=rec.backup_id, c=cid, lbl_t=label: self._confirm_restore(

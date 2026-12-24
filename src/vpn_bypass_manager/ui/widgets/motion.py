@@ -74,7 +74,7 @@ class NavItem(QAbstractButton):
         self._icon_lbl.setStyleSheet("background: transparent;")
 
         self._text_lbl = QLabel(text)
-        self._text_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self._text_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
         self._text_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self._text_lbl.setStyleSheet("background: transparent;")
 
@@ -379,7 +379,7 @@ class ToastNotification(QFrame):
         self._msg = QLabel("")
         self._msg.setWordWrap(True)
         self._msg.setObjectName("ToastText")
-        self._msg.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self._msg.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
         lay.addWidget(self._msg, 1)
 
         close_btn = QPushButton("×")

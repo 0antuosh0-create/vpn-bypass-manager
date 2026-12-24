@@ -27,7 +27,16 @@ from vpn_bypass_manager.core.models import DomainRule, DomainVerifyResult, Verif
 from vpn_bypass_manager.core.registry import DomainRegistry
 from vpn_bypass_manager.core.validator import normalize_and_validate_domain
 from vpn_bypass_manager.ui import fa_num, stage_label_fa
-from vpn_bypass_manager.ui.widgets.components import EmptyState, PageHeader, clear_table_clean, make_badge
+from vpn_bypass_manager.ui.widgets.components import (
+    ABS_LEFT,
+    ABS_RIGHT,
+    EmptyState,
+    PageHeader,
+    clear_table_clean,
+    make_badge,
+    make_rtl_label,
+    set_table_headers,
+)
 from vpn_bypass_manager.ui.widgets.motion import ToggleSwitch
 from vpn_bypass_manager.ui.widgets.dialogs import (
     BatchAddDialog,
@@ -50,7 +59,7 @@ class DomainsPage(QWidget):
         self._verify_cache: dict[str, list[DomainVerifyResult]] = {}
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(20, 16, 20, 16)
+        root.setContentsMargins(24, 16, 24, 16)
         root.setSpacing(12)
 
         hdr = PageHeader(
@@ -75,8 +84,7 @@ class DomainsPage(QWidget):
         qp_lay.setContentsMargins(14, 11, 14, 11)
         qp_lay.setSpacing(7)
 
-        q_lbl = QLabel("افزودن سریع دامنه")
-        q_lbl.setObjectName("MetricLabel")
+        q_lbl = make_rtl_label("افزودن سریع دامنه", "MetricLabel")
         qp_lay.addWidget(q_lbl)
 
         row1 = QHBoxLayout()
@@ -106,9 +114,7 @@ class DomainsPage(QWidget):
         row1.addWidget(self.quick_add_btn)
         qp_lay.addLayout(row1)
 
-        self.quick_error = QLabel("")
-        self.quick_error.setObjectName("ErrorText")
-        self.quick_error.setWordWrap(True)
+        self.quick_error = make_rtl_label("", "ErrorText", word_wrap=True)
         self.quick_error.hide()
         qp_lay.addWidget(self.quick_error)
         root.addWidget(quick_panel)
@@ -149,13 +155,13 @@ class DomainsPage(QWidget):
 
         # Rules Table
         self.table = QTableWidget(0, 6)
-        self.table.setHorizontalHeaderLabels([
-            "فعال",
-            "دامنه",
-            "محدوده",
-            "برچسب",
-            "وضعیت تأیید",
-            "عملیات",
+        set_table_headers(self.table, [
+            ("فعال", Qt.AlignmentFlag.AlignCenter),
+            ("دامنه", Qt.AlignmentFlag.AlignLeft),
+            ("محدوده", Qt.AlignmentFlag.AlignCenter),
+            ("برچسب", Qt.AlignmentFlag.AlignRight),
+            ("وضعیت تأیید", Qt.AlignmentFlag.AlignCenter),
+            ("عملیات", Qt.AlignmentFlag.AlignCenter),
         ])
         self.table.setAlternatingRowColors(True)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -185,8 +191,7 @@ class DomainsPage(QWidget):
         self.empty_state.hide()
         root.addWidget(self.empty_state)
 
-        self.footer_lbl = QLabel("")
-        self.footer_lbl.setObjectName("Muted")
+        self.footer_lbl = make_rtl_label("", "Muted")
         root.addWidget(self.footer_lbl)
 
         # Keyboard shortcuts
@@ -268,7 +273,7 @@ class DomainsPage(QWidget):
                 # 1: Domain (native item, LTR monospace — zero widget overlap)
                 dom_item = QTableWidgetItem(rule.domain)
                 dom_item.setFont(mono_font)
-                dom_item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+                dom_item.setTextAlignment(ABS_LEFT)
                 self.table.setItem(row_idx, 1, dom_item)
 
                 # 2: Scope
@@ -278,7 +283,9 @@ class DomainsPage(QWidget):
                 self.table.setItem(row_idx, 2, scope_item)
 
                 # 3: Label
-                self.table.setItem(row_idx, 3, QTableWidgetItem(rule.label or "—"))
+                lbl_item = QTableWidgetItem(rule.label or "—")
+                lbl_item.setTextAlignment(ABS_RIGHT)
+                self.table.setItem(row_idx, 3, lbl_item)
 
                 # 4: Verification badge
                 badge_wrap = QWidget()
@@ -295,11 +302,14 @@ class DomainsPage(QWidget):
                 al.setContentsMargins(4, 2, 4, 2)
                 al.setSpacing(6)
                 btn_ver = QPushButton("بررسی")
+                btn_ver.setProperty("compact", True)
                 btn_ver.clicked.connect(lambda _c=False, rid=rule.id: self.verify_domain_requested.emit(rid))
                 btn_edit = QPushButton("ویرایش")
+                btn_edit.setProperty("compact", True)
                 btn_edit.clicked.connect(lambda _c=False, rid=rule.id: self._on_edit(rid))
                 btn_del = QPushButton("حذف")
                 btn_del.setObjectName("DangerButton")
+                btn_del.setProperty("compact", True)
                 btn_del.clicked.connect(lambda _c=False, rid=rule.id: self._on_delete(rid))
                 al.addWidget(btn_ver)
                 al.addWidget(btn_edit)

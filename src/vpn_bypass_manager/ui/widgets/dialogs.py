@@ -21,6 +21,7 @@ from vpn_bypass_manager.core.models import DomainRule, DomainVerifyResult
 from vpn_bypass_manager.core.validator import normalize_and_validate_domain, parse_domain_batch
 from vpn_bypass_manager.ui import stage_label_fa
 from vpn_bypass_manager.ui.widgets.components import make_badge as make_badge  # re-export
+from vpn_bypass_manager.ui.widgets.components import make_rtl_label
 
 
 class DomainEditDialog(QDialog):
@@ -29,6 +30,7 @@ class DomainEditDialog(QDialog):
     def __init__(self, parent: QWidget | None = None, rule: DomainRule | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("ویرایش دامنه" if rule else "افزودن دامنه")
+        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.setMinimumWidth(440)
         self._rule = rule
 
@@ -36,14 +38,11 @@ class DomainEditDialog(QDialog):
         layout.setContentsMargins(18, 16, 18, 16)
         layout.setSpacing(10)
 
-        lbl_dom = QLabel("نام دامنه")
-        lbl_dom.setObjectName("SecondaryText")
+        lbl_dom = make_rtl_label("نام دامنه", "SecondaryText")
         self.domain_edit = QLineEdit(rule.domain if rule else "")
         self.domain_edit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         self.domain_edit.setPlaceholderText("example.com")
-        self.error_lbl = QLabel("")
-        self.error_lbl.setObjectName("ErrorText")
-        self.error_lbl.setWordWrap(True)
+        self.error_lbl = make_rtl_label("", "ErrorText", word_wrap=True)
         self.error_lbl.hide()
 
         self.sub_check = QCheckBox("شامل همه زیردامنه‌ها (مثلاً www و api)")
@@ -52,8 +51,7 @@ class DomainEditDialog(QDialog):
         self.enabled_check = QCheckBox("قانون فعال باشد")
         self.enabled_check.setChecked(rule.enabled if rule else True)
 
-        lbl_label = QLabel("توضیح یا برچسب (اختیاری)")
-        lbl_label.setObjectName("SecondaryText")
+        lbl_label = make_rtl_label("توضیح یا برچسب (اختیاری)", "SecondaryText")
         self.label_edit = QLineEdit(rule.label if rule else "")
         self.label_edit.setPlaceholderText("مثلاً سامانه دانشگاه")
 
@@ -100,14 +98,14 @@ class BatchAddDialog(QDialog):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("افزودن گروهی دامنه‌ها")
+        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.setMinimumSize(480, 380)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 16, 18, 16)
         layout.setSpacing(10)
 
-        hint = QLabel("هر دامنه را در یک خط یا با ویرگول/نقطه‌ویرگول جداشده وارد کنید.")
-        hint.setObjectName("Muted")
+        hint = make_rtl_label("هر دامنه را در یک خط یا با ویرگول/نقطه‌ویرگول جداشده وارد کنید.", "Muted", word_wrap=True)
         self.text_edit = QPlainTextEdit()
         self.text_edit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         self.text_edit.setPlaceholderText("ems.sbu.ac.ir\nlms1.sbu.ac.ir\nportal.example.ir")
@@ -115,8 +113,7 @@ class BatchAddDialog(QDialog):
         self.sub_check = QCheckBox("شامل همه زیردامنه‌ها برای دامنه‌های این فهرست")
         self.sub_check.setChecked(True)
 
-        lbl_label = QLabel("برچسب مشترک (اختیاری)")
-        lbl_label.setObjectName("SecondaryText")
+        lbl_label = make_rtl_label("برچسب مشترک (اختیاری)", "SecondaryText")
         self.label_edit = QLineEdit()
         self.label_edit.setPlaceholderText("مثلاً سامانه‌های دانشگاه")
 
@@ -152,14 +149,14 @@ class VerifyResultsDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(f"نتیجه بررسی مسیر — {domain}")
+        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.setMinimumSize(580, 390)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 16, 18, 16)
         layout.setSpacing(12)
 
-        title = QLabel(f"گزارش بررسی سه‌مرحله‌ای برای دامنه: {domain}")
-        title.setObjectName("SectionTitle")
+        title = make_rtl_label(f"گزارش بررسی سه‌مرحله‌ای برای دامنه: \u2066{domain}\u2069", "SectionTitle")
         layout.addWidget(title)
 
         scroll = QScrollArea()
@@ -243,30 +240,26 @@ class RestartConfirmDialog(QDialog):
     def __init__(self, client_name: str, reason: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle(f"راه‌اندازی مجدد {client_name}")
+        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.setMinimumWidth(450)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 16, 18, 16)
         layout.setSpacing(12)
 
-        q = QLabel(f"{client_name} برای اعمال کامل تغییرات نیاز به راه‌اندازی مجدد دارد.")
-        q.setObjectName("SectionTitle")
-        q.setWordWrap(True)
-
-        body = QLabel(reason)
-        body.setObjectName("SecondaryText")
-        body.setWordWrap(True)
+        q = make_rtl_label(f"{client_name} برای اعمال کامل تغییرات نیاز به راه‌اندازی مجدد دارد.", "SectionTitle", word_wrap=True)
+        body = make_rtl_label(reason, "SecondaryText", word_wrap=True)
 
         note_box = QFrame()
         note_box.setObjectName("WarningBanner")
         nl = QVBoxLayout(note_box)
         nl.setContentsMargins(10, 8, 10, 8)
-        note = QLabel(
+        note = make_rtl_label(
             "توجه: راه‌اندازی مجدد ممکن است اتصال‌های فعال شبکه یا دانلودهای در حال انجام را برای چند لحظه قطع کند. "
-            "پس از اجرا، وضعیت هسته و همگام‌سازی قوانین به‌صورت خودکار بررسی می‌شود."
+            "پس از اجرا، وضعیت هسته و همگام‌سازی قوانین به‌صورت خودکار بررسی می‌شود.",
+            "WarningText",
+            word_wrap=True,
         )
-        note.setObjectName("WarningText")
-        note.setWordWrap(True)
         nl.addWidget(note)
 
         layout.addWidget(q)

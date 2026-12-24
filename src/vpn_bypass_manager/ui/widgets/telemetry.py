@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLay
 
 from vpn_bypass_manager.core.traffic_monitor import TrafficSample, format_bytes, format_rate
 from vpn_bypass_manager.ui import fa_num
+from vpn_bypass_manager.ui.widgets.components import make_rtl_label
 
 
 class RoutingTopologyWidget(QFrame):
@@ -396,20 +397,16 @@ class LiveTrafficCard(QFrame):
 
         hdr = QHBoxLayout()
         hdr.setSpacing(10)
-        title = QLabel("پایش آداپتورهای شبکه")
-        title.setObjectName("SectionTitle")
+        title = make_rtl_label("پایش آداپتورهای شبکه", "SectionTitle")
         hdr.addWidget(title)
         hdr.addStretch(1)
         lay.addLayout(hdr)
 
         rates_row = QHBoxLayout()
         rates_row.setSpacing(12)
-        self._phys_lbl = QLabel("فیزیکی: —")
-        self._phys_lbl.setObjectName("SecondaryText")
-        self._vpn_lbl = QLabel("تونل VPN: —")
-        self._vpn_lbl.setObjectName("InfoText")
-        self._dir_lbl = QLabel("تخمین مستقیم: —")
-        self._dir_lbl.setObjectName("OkText")
+        self._phys_lbl = make_rtl_label("فیزیکی: —", "SecondaryText")
+        self._vpn_lbl = make_rtl_label("تونل VPN: —", "InfoText")
+        self._dir_lbl = make_rtl_label("تخمین مستقیم: —", "OkText")
         rates_row.addWidget(self._phys_lbl)
         rates_row.addWidget(self._vpn_lbl)
         rates_row.addWidget(self._dir_lbl)
@@ -420,7 +417,7 @@ class LiveTrafficCard(QFrame):
             "حامل فیزیکی شامل ترافیک رمزگذاری‌شده VPN نیز هست؛ تخمین مستقیم بدون شمارش مضاعف (فیزیکی − تونل) محاسبه می‌شود."
         )
         self._note_lbl.setObjectName("Muted")
-        self._note_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self._note_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
         self._note_lbl.setWordWrap(True)
         lay.addWidget(self._note_lbl)
 

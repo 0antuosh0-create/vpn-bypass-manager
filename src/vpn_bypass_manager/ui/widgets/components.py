@@ -1,4 +1,4 @@
-"""Reusable polished UI building blocks: PageHeader, StatusPill, MetricTile, EmptyState."""
+"""Reusable polished UI building blocks: PageHeader, MetricTile, EmptyState, and RTL helpers."""
 
 from __future__ import annotations
 
@@ -8,9 +8,50 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QSizePolicy,
+    QTableWidget,
     QVBoxLayout,
     QWidget,
 )
+
+
+ABS_RIGHT = (
+    Qt.AlignmentFlag.AlignRight
+    | Qt.AlignmentFlag.AlignAbsolute
+    | Qt.AlignmentFlag.AlignVCenter
+)
+ABS_LEFT = (
+    Qt.AlignmentFlag.AlignLeft
+    | Qt.AlignmentFlag.AlignAbsolute
+    | Qt.AlignmentFlag.AlignVCenter
+)
+
+
+def align_rtl(lbl: QLabel, word_wrap: bool = False) -> QLabel:
+    """Enforce RightToLeft text direction and true visual right-edge alignment in Qt6."""
+    lbl.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+    lbl.setAlignment(ABS_RIGHT)
+    if word_wrap:
+        lbl.setWordWrap(True)
+    return lbl
+
+
+def make_rtl_label(text: str, object_name: str = "", word_wrap: bool = False) -> QLabel:
+    """Create a Persian QLabel explicitly aligned to the true visual right edge."""
+    lbl = QLabel(text)
+    if object_name:
+        lbl.setObjectName(object_name)
+    return align_rtl(lbl, word_wrap=word_wrap)
+
+
+def set_table_headers(table: QTableWidget, specs: list[tuple[str, Qt.AlignmentFlag]]) -> None:
+    """Set horizontal header labels and un-mirrored visual alignment for clean RTL tables."""
+    table.setHorizontalHeaderLabels([title for title, _ in specs])
+    for col, (_title, align) in enumerate(specs):
+        item = table.horizontalHeaderItem(col)
+        if item is not None:
+            if align in (Qt.AlignmentFlag.AlignRight, Qt.AlignmentFlag.AlignLeft):
+                align = align | Qt.AlignmentFlag.AlignAbsolute
+            item.setTextAlignment(align | Qt.AlignmentFlag.AlignVCenter)
 
 
 def make_badge(text: str, level: str = "neutral", tooltip: str = "") -> QLabel:
@@ -32,19 +73,21 @@ def make_status_dot(level: str = "neutral", diameter: int = 8) -> QLabel:
     return dot
 
 
-def make_mono_label(text: str, align_start: bool = True) -> QLabel:
+def make_mono_label(text: str, align_start: bool = True, align_right: bool = False) -> QLabel:
     """LTR-isolated monospace label for IPs, domains, file paths, ports, and exe names."""
     lbl = QLabel(text)
     lbl.setObjectName("MonoLabel")
     lbl.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
-    if align_start:
-        lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    if align_right:
+        lbl.setAlignment(ABS_RIGHT)
+    elif align_start:
+        lbl.setAlignment(ABS_LEFT)
     lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     return lbl
 
 
 class PageHeader(QWidget):
-    """Consistent page header with title, concise subtitle, and action slot."""
+    """Consistent Fluent 2 + Linear page header: RTL title, muted subtitle, actions, and hairline rule."""
 
     def __init__(
         self,
@@ -53,19 +96,22 @@ class PageHeader(QWidget):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self._row = QHBoxLayout(self)
+        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(10)
+
+        self._row = QHBoxLayout()
         self._row.setContentsMargins(0, 0, 0, 0)
-        self._row.setSpacing(12)
+        self._row.setSpacing(16)
 
         tbox = QVBoxLayout()
-        tbox.setSpacing(2)
-        self.title_lbl = QLabel(title)
-        self.title_lbl.setObjectName("PageTitle")
+        tbox.setSpacing(3)
+        self.title_lbl = make_rtl_label(title, "PageTitle")
         tbox.addWidget(self.title_lbl)
 
-        self.sub_lbl = QLabel(subtitle)
-        self.sub_lbl.setObjectName("Muted")
-        self.sub_lbl.setWordWrap(True)
+        self.sub_lbl = make_rtl_label(subtitle, "Muted", word_wrap=True)
         if not subtitle:
             self.sub_lbl.hide()
         tbox.addWidget(self.sub_lbl)
@@ -73,14 +119,17 @@ class PageHeader(QWidget):
         self._row.addLayout(tbox, 1)
         self._actions = QHBoxLayout()
         self._actions.setSpacing(8)
-        self._row.addLayout(self._actions)
+        self._row.addLayout(self._actions, 0)
+
+        outer.addLayout(self._row)
+        outer.addWidget(make_divider())
 
     def add_action(self, widget: QWidget) -> None:
         self._actions.addWidget(widget)
 
 
 class MetricTile(QFrame):
-    """Refined compact KPI tile with subtle top label, crisp value, and optional footnote."""
+    """Refined compact KPI tile with subtle top label, crisp value, and optional semantic accent."""
 
     def __init__(
         self,
@@ -91,31 +140,25 @@ class MetricTile(QFrame):
     ) -> None:
         super().__init__(parent)
         self.setObjectName("MetricTile")
+        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(15, 12, 15, 12)
+        lay.setContentsMargins(16, 12, 16, 12)
         lay.setSpacing(4)
 
         top = QHBoxLayout()
         top.setSpacing(6)
         self.dot = make_status_dot("neutral", 7)
         self.dot.hide()
-        self.lbl = QLabel(label)
-        self.lbl.setObjectName("MetricLabel")
-        self.lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.lbl = make_rtl_label(label, "MetricLabel")
         top.addWidget(self.dot, 0, Qt.AlignmentFlag.AlignVCenter)
         top.addWidget(self.lbl, 1)
         lay.addLayout(top)
 
-        self.val = QLabel(initial)
-        self.val.setObjectName("MetricValue")
-        self.val.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.val = make_rtl_label(initial, "MetricValue")
         lay.addWidget(self.val)
 
-        self.hint_lbl = QLabel(hint)
-        self.hint_lbl.setObjectName("Muted")
-        self.hint_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.hint_lbl.setWordWrap(True)
+        self.hint_lbl = make_rtl_label(hint, "Muted", word_wrap=True)
         if not hint:
             self.hint_lbl.hide()
         lay.addWidget(self.hint_lbl)
@@ -151,6 +194,7 @@ class EmptyState(QFrame):
     ) -> None:
         super().__init__(parent)
         self.setObjectName("EmptyState")
+        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(24, 28, 24, 28)
         lay.setSpacing(6)

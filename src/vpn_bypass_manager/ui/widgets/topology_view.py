@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -28,7 +29,12 @@ from PySide6.QtWidgets import (
 from vpn_bypass_manager.core.topology import TopologyEdge, TopologyNode, TopologySnapshot
 from vpn_bypass_manager.ui import fa_num
 from vpn_bypass_manager.ui.theme import get_palette
-from vpn_bypass_manager.ui.widgets.components import make_badge, make_divider
+from vpn_bypass_manager.ui.widgets.components import (
+    ABS_RIGHT,
+    make_badge,
+    make_divider,
+    make_rtl_label,
+)
 from vpn_bypass_manager.ui.widgets.icons import make_nav_icon
 
 _STATUS_META: dict[str, tuple[str, str]] = {
@@ -66,6 +72,9 @@ _CARD_MIN_H = 74.0
 _CARD_MAX_H = 82.0
 _PAD_TOP = 36.0
 _PAD_BOTTOM = 30.0  # dedicated lower gutter for skip-column split-tunnel routing curve
+_VIEW_LOCKED_H = 408
+_INSP_LOCKED_W = 284
+_INSP_COMPACT_H = 260
 
 
 class _CachedEdge:
@@ -114,9 +123,9 @@ class _TopologyCanvas(QWidget):
         super().__init__(parent)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setMinimumHeight(376)
+        self.setFixedHeight(_VIEW_LOCKED_H)
         self.setMinimumWidth(460)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
         self._snapshot = TopologySnapshot()
         self._render_key: tuple = ()
@@ -697,6 +706,7 @@ class NetworkTopologyView(QFrame):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("Panel")
+        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.setMinimumWidth(0)
         self._snapshot = TopologySnapshot()
         self._compact = False
@@ -706,6 +716,14 @@ class NetworkTopologyView(QFrame):
         self._current_action_key: str = ""
         self._current_node_id: str = ""
 
+        self._f_insp_title = QFont()
+        self._f_insp_title.setPointSize(9)
+        self._f_insp_title.setBold(True)
+        self._f_insp_sub = QFont()
+        self._f_insp_sub.setPointSize(8)
+        self._f_insp_mono = QFont("Cascadia Mono", 8)
+        self._f_insp_mono.setStyleHint(QFont.StyleHint.Monospace)
+
         self._copy_reset_timer = QTimer(self)
         self._copy_reset_timer.setSingleShot(True)
         self._copy_reset_timer.setInterval(1800)
@@ -713,12 +731,11 @@ class NetworkTopologyView(QFrame):
 
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 14, 16, 14)
-        root.setSpacing(12)
+        root.setSpacing(10)
 
         hdr = QHBoxLayout()
         hdr.setSpacing(8)
-        t_lbl = QLabel("توپولوژی زنده شبکه")
-        t_lbl.setObjectName("SectionTitle")
+        t_lbl = make_rtl_label("توپولوژی زنده شبکه", "SectionTitle")
         hdr.addWidget(t_lbl)
 
         self._pill_nodes = make_badge("۰ گره", "neutral", "تعداد کل اجزای شناسایی‌شده در نقشه شبکه")
@@ -737,8 +754,7 @@ class NetworkTopologyView(QFrame):
         hdr.addWidget(self._pill_inf)
         hdr.addStretch(1)
 
-        legend = QLabel("─── تأییدشده   •   ╌╌╌ استنباط‌شده   •   ··· نامشخص")
-        legend.setObjectName("Muted")
+        legend = make_rtl_label("─── تأییدشده   •   ╌╌╌ استنباط‌شده   •   ··· نامشخص", "Muted")
         hdr.addWidget(legend)
 
         self._btn_retry = QPushButton("بروزرسانی")
@@ -760,6 +776,7 @@ class NetworkTopologyView(QFrame):
         root.addWidget(make_divider())
 
         self._body_frame = QWidget()
+        self._body_frame.setFixedHeight(_VIEW_LOCKED_H)
         self._body_lay = QGridLayout(self._body_frame)
         self._body_lay.setContentsMargins(0, 0, 0, 0)
         self._body_lay.setSpacing(12)
@@ -768,29 +785,48 @@ class NetworkTopologyView(QFrame):
         self._canvas.node_selected.connect(self._on_node_selected)
         self._canvas.refresh_requested.connect(self.refresh_requested.emit)
 
-        # Sleek side Inspector Drawer
+        # Zero-Layout-Shift side Inspector Drawer (fixed width + fixed height + internal scroll + pinned footer)
         self._inspector = QFrame()
-        self._inspector.setObjectName("SubPanel")
-        self._inspector.setMinimumWidth(228)
-        self._inspector.setMaximumWidth(272)
+        self._inspector.setObjectName("InspectorDrawer")
+        self._inspector.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self._inspector.setFixedSize(_INSP_LOCKED_W, _VIEW_LOCKED_H)
         insp_lay = QVBoxLayout(self._inspector)
-        insp_lay.setContentsMargins(16, 14, 16, 14)
-        insp_lay.setSpacing(8)
+        insp_lay.setContentsMargins(0, 0, 0, 0)
+        insp_lay.setSpacing(0)
 
-        itop = QHBoxLayout()
+        # Fixed header slot
+        hdr_box = QWidget()
+        hdr_box.setFixedHeight(46)
+        itop = QHBoxLayout(hdr_box)
+        itop.setContentsMargins(14, 8, 14, 8)
         itop.setSpacing(8)
-        self._insp_title = QLabel("بازرس گره")
-        self._insp_title.setObjectName("SectionTitle")
+        self._insp_title = make_rtl_label("بازرس گره", "SectionTitle")
+        self._insp_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self._insp_badge = make_badge("بدون انتخاب", "neutral")
         itop.addWidget(self._insp_title, 1)
-        itop.addWidget(self._insp_badge)
-        insp_lay.addLayout(itop)
+        itop.addWidget(self._insp_badge, 0)
+        insp_lay.addWidget(hdr_box)
         insp_lay.addWidget(make_divider())
+
+        # Internal QScrollArea guarantees long metadata NEVER stretches canvas or inspector
+        self._insp_scroll = QScrollArea()
+        self._insp_scroll.setWidgetResizable(True)
+        self._insp_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._insp_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._insp_scroll.viewport().setAutoFillBackground(False)
+
+        scroll_content = QWidget()
+        scroll_content.setObjectName("ScrollBody")
+        scroll_content.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        sc_lay = QVBoxLayout(scroll_content)
+        sc_lay.setContentsMargins(14, 10, 14, 12)
+        sc_lay.setSpacing(8)
+        sc_lay.setSizeConstraint(QVBoxLayout.SizeConstraint.SetMinimumSize)
 
         # Empty-state widget (minimal Fluent icon + calm hint)
         self._insp_empty = QWidget()
         em_lay = QVBoxLayout(self._insp_empty)
-        em_lay.setContentsMargins(8, 36, 8, 24)
+        em_lay.setContentsMargins(8, 56, 8, 24)
         em_lay.setSpacing(10)
         em_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._insp_empty_icon = QLabel()
@@ -804,18 +840,19 @@ class NetworkTopologyView(QFrame):
         em_txt.setAlignment(Qt.AlignmentFlag.AlignCenter)
         em_lay.addWidget(self._insp_empty_icon)
         em_lay.addWidget(em_txt)
-        insp_lay.addWidget(self._insp_empty)
+        sc_lay.addWidget(self._insp_empty)
 
-        self._insp_conf = QLabel("")
-        self._insp_conf.setObjectName("Muted")
-        self._insp_conf.setWordWrap(True)
+        self._insp_conf = make_rtl_label("", "Muted", word_wrap=True)
+        self._insp_conf.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         self._insp_conf.hide()
-        insp_lay.addWidget(self._insp_conf)
+        sc_lay.addWidget(self._insp_conf)
 
         self._insp_details_host = QWidget()
+        self._insp_details_host.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         self._insp_details_lay = QVBoxLayout(self._insp_details_host)
         self._insp_details_lay.setContentsMargins(0, 0, 0, 0)
-        self._insp_details_lay.setSpacing(6)
+        self._insp_details_lay.setSpacing(4)
+        self._insp_details_lay.setSizeConstraint(QVBoxLayout.SizeConstraint.SetMinimumSize)
         # Fixed reusable pool of 8 detail rows (zero QObject churn / zero leak on repeated node clicks!)
         self._insp_row_pool: list[tuple[QFrame | None, QWidget, QLabel, QLabel]] = []
         for idx in range(8):
@@ -824,14 +861,17 @@ class NetworkTopologyView(QFrame):
                 div.hide()
                 self._insp_details_lay.addWidget(div)
             row_w = QWidget()
+            row_w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
             rl = QVBoxLayout(row_w)
-            rl.setContentsMargins(0, 2, 0, 2)
-            rl.setSpacing(1)
-            k_lbl = QLabel("")
-            k_lbl.setObjectName("Muted")
-            k_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            v_lbl = QLabel("")
-            v_lbl.setObjectName("SecondaryText")
+            rl.setContentsMargins(0, 4, 0, 4)
+            rl.setSpacing(2)
+            rl.setSizeConstraint(QVBoxLayout.SizeConstraint.SetMinimumSize)
+            k_lbl = make_rtl_label("", "Muted")
+            k_lbl.setMinimumHeight(16)
+            k_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+            v_lbl = make_rtl_label("", "SecondaryText")
+            v_lbl.setMinimumHeight(18)
+            v_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
             v_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             rl.addWidget(k_lbl)
             rl.addWidget(v_lbl)
@@ -839,25 +879,35 @@ class NetworkTopologyView(QFrame):
             self._insp_details_lay.addWidget(row_w)
             self._insp_row_pool.append((div, row_w, k_lbl, v_lbl))
         self._insp_details_host.hide()
-        insp_lay.addWidget(self._insp_details_host)
+        sc_lay.addWidget(self._insp_details_host)
+        sc_lay.addStretch(1)
 
-        # Actionable quick-action bar (reused — zero widget leak across selections)
-        self._insp_actions_host = QWidget()
+        self._insp_scroll.setWidget(scroll_content)
+        insp_lay.addWidget(self._insp_scroll, 1)
+
+        # Pinned bottom action bar — ALWAYS occupies fixed height so layout never shifts 1px
+        self._insp_actions_host = QFrame()
+        self._insp_actions_host.setObjectName("InspectorFooter")
+        self._insp_actions_host.setFixedHeight(50)
         act_lay = QHBoxLayout(self._insp_actions_host)
-        act_lay.setContentsMargins(0, 6, 0, 0)
-        act_lay.setSpacing(6)
+        act_lay.setContentsMargins(12, 8, 12, 8)
+        act_lay.setSpacing(8)
         self._btn_copy = QPushButton("کپی مقدار")
+        self._btn_copy.setProperty("compact", True)
         self._btn_copy.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_copy.setEnabled(False)
+        self._btn_copy.setToolTip("ابتدا یک گره را از نقشه انتخاب کنید.")
         self._btn_copy.clicked.connect(self._on_copy_clicked)
-        self._btn_quick_action = QPushButton("مشاهده")
+        self._btn_quick_action = QPushButton("مدیریت بخش")
         self._btn_quick_action.setObjectName("PrimaryButton")
+        self._btn_quick_action.setProperty("compact", True)
         self._btn_quick_action.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_quick_action.setEnabled(False)
+        self._btn_quick_action.setToolTip("ابتدا یک گره را از نقشه انتخاب کنید.")
         self._btn_quick_action.clicked.connect(self._on_quick_action_clicked)
         act_lay.addWidget(self._btn_copy)
         act_lay.addWidget(self._btn_quick_action, 1)
-        self._insp_actions_host.hide()
         insp_lay.addWidget(self._insp_actions_host)
-        insp_lay.addStretch(1)
 
         self._body_lay.addWidget(self._canvas, 0, 0)
         self._body_lay.addWidget(self._inspector, 0, 1)
@@ -948,14 +998,21 @@ class NetworkTopologyView(QFrame):
             self._current_node_id = ""
             self._clear_inspector_rows()
             self._insp_title.setText("بازرس گره")
+            self._insp_title.setToolTip("")
             self._insp_badge.setText("بدون انتخاب")
             self._insp_badge.setProperty("badge", "neutral")
             self._insp_badge.style().unpolish(self._insp_badge)
             self._insp_badge.style().polish(self._insp_badge)
             self._insp_conf.hide()
             self._insp_details_host.hide()
-            self._insp_actions_host.hide()
+            self._btn_copy.setText("کپی مقدار")
+            self._btn_copy.setEnabled(False)
+            self._btn_copy.setToolTip("ابتدا یک گره را از نقشه انتخاب کنید.")
+            self._btn_quick_action.setText("مدیریت بخش")
+            self._btn_quick_action.setEnabled(False)
+            self._btn_quick_action.setToolTip("ابتدا یک گره را از نقشه انتخاب کنید.")
             self._insp_empty.show()
+            self._insp_scroll.verticalScrollBar().setValue(0)
             return
 
         node: TopologyNode | None = self._snapshot.node_map().get(node_id)
@@ -975,11 +1032,18 @@ class NetworkTopologyView(QFrame):
         self._current_node_id = node.id
         self._copy_value = copy_val
         self._btn_quick_action.setText(act_label)
+        self._btn_quick_action.setEnabled(True)
+        self._btn_quick_action.setToolTip(f"رفتن به بخش «{act_label}»")
         self._btn_copy.setText("کپی مقدار")
+        self._btn_copy.setEnabled(bool(copy_val))
         self._btn_copy.setToolTip(f"کپی «{copy_val}»")
-        self._insp_actions_host.show()
 
-        self._insp_title.setText(node.title)
+        self._f_insp_title.setFamily(self.font().family())
+        self._f_insp_sub.setFamily(self.font().family())
+        el_title = QFontMetrics(self._f_insp_title).elidedText(node.title, Qt.TextElideMode.ElideRight, 152)
+        self._insp_title.setText(el_title)
+        self._insp_title.setToolTip(node.title)
+
         st_txt, st_lvl = _STATUS_META.get(node.status, ("نامشخص", "neutral"))
         self._insp_badge.setText(st_txt)
         self._insp_badge.setProperty("badge", st_lvl)
@@ -987,6 +1051,11 @@ class NetworkTopologyView(QFrame):
         self._insp_badge.style().polish(self._insp_badge)
         conf_txt, _ = _CONF_META.get(node.confidence, ("نامشخص", "neutral"))
         self._insp_conf.setText(f"اطمینان: {conf_txt}  •  \u2066{node.subtitle}\u2069")
+        self._insp_conf.setToolTip(f"اطمینان: {conf_txt}\n{node.subtitle}")
+
+        val_budget = max(140, (self._inspector.width() or _INSP_LOCKED_W) - 52)
+        fm_mono = QFontMetrics(self._f_insp_mono)
+        fm_sub = QFontMetrics(self._f_insp_sub)
 
         for idx, (div, row_w, lbl, v_lbl) in enumerate(self._insp_row_pool):
             if idx >= len(node.details):
@@ -998,24 +1067,36 @@ class NetworkTopologyView(QFrame):
             if div is not None:
                 div.show()
             lbl.setText(key)
+            is_path = "\\" in val or ("/" in val and not val.startswith("http"))
+            is_comma_list = "," in val and not is_path
             is_tech = all(ord(ch) < 128 or ch in "↓↑≈~•/" for ch in val)
-            display_val = f"\u2066{val}\u2069" if is_tech else val
-            obj_name = "MonoLabel" if (":" in val and "\\" in val) else "SecondaryText"
+            obj_name = "MonoLabel" if is_path else "SecondaryText"
             if v_lbl.objectName() != obj_name:
                 v_lbl.setObjectName(obj_name)
                 v_lbl.style().unpolish(v_lbl)
                 v_lbl.style().polish(v_lbl)
-            v_lbl.setWordWrap(not ("\\" in val))
-            if is_tech:
+            if is_tech and not is_comma_list:
+                elide_mode = Qt.TextElideMode.ElideMiddle if is_path else Qt.TextElideMode.ElideRight
+                elided = (fm_mono if is_path else fm_sub).elidedText(val, elide_mode, val_budget)
+                v_lbl.setWordWrap(False)
                 v_lbl.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
-                v_lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+                v_lbl.setAlignment(ABS_RIGHT)
+                v_lbl.setText(f"\u2066{elided}\u2069")
+                v_lbl.setToolTip(val)
+            elif is_comma_list:
+                v_lbl.setWordWrap(True)
+                v_lbl.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+                v_lbl.setAlignment(ABS_RIGHT)
+                v_lbl.setText(val)
                 v_lbl.setToolTip(val)
             else:
+                v_lbl.setWordWrap(True)
                 v_lbl.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-                v_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-                v_lbl.setToolTip("")
-            v_lbl.setText(display_val)
+                v_lbl.setAlignment(ABS_RIGHT)
+                v_lbl.setText(val)
+                v_lbl.setToolTip(val if len(val) > 36 else "")
             row_w.show()
+        self._insp_scroll.verticalScrollBar().setValue(0)
 
     def resizeEvent(self, event) -> None:  # type: ignore[override]
         super().resizeEvent(event)
@@ -1029,10 +1110,14 @@ class NetworkTopologyView(QFrame):
                 self._body_lay.addWidget(self._inspector, 1, 0)
                 self._body_lay.setColumnStretch(0, 1)
                 self._body_lay.setColumnStretch(1, 0)
+                self._inspector.setMinimumWidth(0)
                 self._inspector.setMaximumWidth(16777215)
+                self._inspector.setFixedHeight(_INSP_COMPACT_H)
+                self._body_frame.setFixedHeight(_VIEW_LOCKED_H + _INSP_COMPACT_H + 12)
             else:
                 self._body_lay.addWidget(self._canvas, 0, 0)
                 self._body_lay.addWidget(self._inspector, 0, 1)
                 self._body_lay.setColumnStretch(0, 1)
                 self._body_lay.setColumnStretch(1, 0)
-                self._inspector.setMaximumWidth(272)
+                self._inspector.setFixedSize(_INSP_LOCKED_W, _VIEW_LOCKED_H)
+                self._body_frame.setFixedHeight(_VIEW_LOCKED_H)

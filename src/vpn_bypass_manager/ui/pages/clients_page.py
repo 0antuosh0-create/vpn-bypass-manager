@@ -20,6 +20,7 @@ from vpn_bypass_manager.ui.widgets.components import (
     make_badge,
     make_divider,
     make_mono_label,
+    make_rtl_label,
     make_status_dot,
 )
 
@@ -34,7 +35,7 @@ class ClientsPage(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         root = QVBoxLayout(self)
-        root.setContentsMargins(20, 16, 20, 16)
+        root.setContentsMargins(24, 16, 24, 16)
         root.setSpacing(12)
 
         hdr = PageHeader(
@@ -91,8 +92,7 @@ class ClientsPage(QWidget):
             top.setSpacing(8)
             dot_lvl = "ok" if s.connected else ("info" if s.running else "neutral")
             top.addWidget(make_status_dot(dot_lvl, 9))
-            name = QLabel(s.display_name)
-            name.setObjectName("SectionTitle")
+            name = make_rtl_label(s.display_name, "SectionTitle")
             top.addWidget(name)
 
             if not s.installed:
@@ -138,23 +138,22 @@ class ClientsPage(QWidget):
                 meta_row = QHBoxLayout()
                 meta_row.setSpacing(14)
                 if s.active_mode:
-                    meta_row.addWidget(QLabel(f"حالت: \u2066{s.active_mode}\u2069"))
+                    meta_row.addWidget(make_rtl_label(f"حالت: \u2066{s.active_mode}\u2069"))
                 if s.active_profile_name:
-                    p_lbl = QLabel(f"پروفایل فعال: \u2066{s.active_profile_name}\u2069")
+                    p_lbl = make_rtl_label(f"پروفایل فعال: \u2066{s.active_profile_name}\u2069")
                     meta_row.addWidget(p_lbl)
                 if s.supports_domain_bypass:
-                    meta_row.addWidget(QLabel(f"قوانین دامنه: {fa_num(s.managed_rule_count)}"))
+                    meta_row.addWidget(make_rtl_label(f"قوانین دامنه: {fa_num(s.managed_rule_count)}"))
                 if s.supports_process_bypass:
-                    meta_row.addWidget(QLabel(f"برنامه‌های دانلود مستقیم: {fa_num(s.managed_download_app_count)}"))
+                    meta_row.addWidget(make_rtl_label(f"برنامه‌های دانلود مستقیم: {fa_num(s.managed_download_app_count)}"))
                 meta_row.addStretch()
                 lay.addLayout(meta_row)
 
                 if s.config_path or s.install_path:
                     p_row = QHBoxLayout()
                     p_row.setSpacing(6)
-                    p_cap = QLabel("مسیر:")
-                    p_cap.setObjectName("Muted")
-                    p_val = make_mono_label(s.config_path or s.install_path)
+                    p_cap = make_rtl_label("مسیر:", "Muted")
+                    p_val = make_mono_label(s.config_path or s.install_path, align_right=True)
                     p_val.setWordWrap(True)
                     p_row.addWidget(p_cap)
                     p_row.addWidget(p_val, 1)
@@ -164,7 +163,7 @@ class ClientsPage(QWidget):
                 n_lbl = QLabel("\u2067" + s.notes + "\u2069")
                 n_lbl.setObjectName("Muted")
                 n_lbl.setWordWrap(True)
-                n_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                n_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
                 lay.addWidget(n_lbl)
 
             for w in s.warnings:
@@ -172,9 +171,7 @@ class ClientsPage(QWidget):
                 w_box.setObjectName("WarningBanner")
                 wl = QHBoxLayout(w_box)
                 wl.setContentsMargins(10, 6, 10, 6)
-                w_lbl = QLabel(w)
-                w_lbl.setObjectName("WarningText")
-                w_lbl.setWordWrap(True)
+                w_lbl = make_rtl_label(w, "WarningText", word_wrap=True)
                 wl.addWidget(w_lbl)
                 lay.addWidget(w_box)
 

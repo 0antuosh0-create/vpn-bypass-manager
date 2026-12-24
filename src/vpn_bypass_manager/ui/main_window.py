@@ -42,7 +42,12 @@ from vpn_bypass_manager.ui.pages.logs_page import LogsPage
 from vpn_bypass_manager.ui.pages.overview_page import OverviewPage
 from vpn_bypass_manager.ui.pages.settings_page import SettingsPage
 from vpn_bypass_manager.ui.theme import build_stylesheet, get_palette
-from vpn_bypass_manager.ui.widgets.components import make_badge, make_divider, make_status_dot
+from vpn_bypass_manager.ui.widgets.components import (
+    make_badge,
+    make_divider,
+    make_rtl_label,
+    make_status_dot,
+)
 from vpn_bypass_manager.ui.widgets.dialogs import RestartConfirmDialog
 from vpn_bypass_manager.ui.widgets.icons import app_icon_path, make_brand_pixmap, make_nav_icon
 from vpn_bypass_manager.ui.widgets.motion import NavItem, ToastNotification, animate_page_fade
@@ -298,6 +303,7 @@ class MainWindow(QMainWindow):
         self.traffic_monitor = TrafficMonitor(history_size=60)
 
         self.setWindowTitle(f"{APP_TITLE_FA} — {__version__}")
+        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         ico = app_icon_path()
         if ico is not None:
             from PySide6.QtGui import QIcon
@@ -331,10 +337,10 @@ class MainWindow(QMainWindow):
         brand_text.setSpacing(1)
         brand = QLabel(APP_TITLE_FA)
         brand.setObjectName("BrandTitle")
-        brand.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        brand.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
         brand_sub = QLabel("کنترل استثناها و دانلود")
         brand_sub.setObjectName("Muted")
-        brand_sub.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        brand_sub.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
         brand_text.addWidget(brand)
         brand_text.addWidget(brand_sub)
         brand_row.addWidget(self.brand_icon_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -350,7 +356,7 @@ class MainWindow(QMainWindow):
                     sb_lay.addSpacing(6)
                 g_lbl = QLabel(group_title)
                 g_lbl.setObjectName("NavGroupLabel")
-                g_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                g_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
                 sb_lay.addWidget(g_lbl)
             btn = NavItem(text)
             btn.setToolTip(f"{text}  (Ctrl+{idx + 1})")
@@ -365,7 +371,7 @@ class MainWindow(QMainWindow):
         ver_row.setSpacing(6)
         ver_lbl = QLabel(f"نسخه {fa_num(__version__)}")
         ver_lbl.setObjectName("Muted")
-        ver_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        ver_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
         ver_row.addWidget(ver_lbl)
         ver_row.addStretch()
         self.sb_mode_dot = make_status_dot("neutral", 6)
@@ -392,8 +398,7 @@ class MainWindow(QMainWindow):
         self.activity.setFixedSize(64, 5)
         self.activity.setTextVisible(False)
         self.activity.hide()
-        self.tb_status_lbl = QLabel("در حال بررسی…")
-        self.tb_status_lbl.setObjectName("SecondaryText")
+        self.tb_status_lbl = make_rtl_label("در حال بررسی…", "SecondaryText")
         self.tb_badges_host = QWidget()
         self.tb_badge_wrap = QHBoxLayout(self.tb_badges_host)
         self.tb_badge_wrap.setContentsMargins(0, 0, 0, 0)
@@ -426,8 +431,7 @@ class MainWindow(QMainWindow):
         sb_bar = QHBoxLayout(self.sync_banner)
         sb_bar.setContentsMargins(18, 7, 18, 7)
         sb_bar.setSpacing(10)
-        self.sync_banner_lbl = QLabel("")
-        self.sync_banner_lbl.setWordWrap(True)
+        self.sync_banner_lbl = make_rtl_label("", word_wrap=True)
         self.sync_banner_action_btn = QPushButton("راه‌اندازی مجدد v2rayN (UAC)")
         self.sync_banner_action_btn.setObjectName("PrimaryButton")
         self.sync_banner_action_btn.clicked.connect(lambda: self._on_restart_client("v2rayn"))

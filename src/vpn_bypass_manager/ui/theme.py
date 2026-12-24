@@ -193,6 +193,20 @@ def build_stylesheet(theme_name: str, font_family: str = "Vazirmatn UI") -> str:
         border: 1px solid {p['border']};
         border-radius: 8px;
     }}
+    QFrame#MetricTile:hover {{
+        border-color: {p['border_strong']};
+    }}
+    QFrame#InspectorDrawer {{
+        background-color: {p['surface_alt']};
+        border: 1px solid {p['border']};
+        border-radius: 8px;
+    }}
+    QFrame#InspectorFooter {{
+        background-color: {p['surface']};
+        border-top: 1px solid {p['hairline']};
+        border-bottom-left-radius: 8px;
+        border-bottom-right-radius: 8px;
+    }}
     QFrame#ToastCard {{
         background-color: {p['surface_alt']};
         border: 1px solid {p['border_strong']};
@@ -215,46 +229,49 @@ def build_stylesheet(theme_name: str, font_family: str = "Vazirmatn UI") -> str:
         color: {p['text']};
     }}
     QFrame#ModeCard {{
-        background-color: {p['surface_alt']};
+        background-color: {p['surface']};
         border: 1px solid {p['border']};
-        border-radius: 6px;
+        border-radius: 8px;
+    }}
+    QFrame#ModeCard:hover {{
+        border-color: {p['border_strong']};
     }}
     QFrame#ModeCard[selected="direct"] {{
         background-color: {p['surface']};
         border: 1px solid {p['accent_border']};
         border-right: 3px solid {p['accent']};
-        border-radius: 6px;
+        border-radius: 8px;
     }}
     QFrame#ModeCard[selected="vpn"] {{
         background-color: {p['surface']};
         border: 1px solid {p['vpn_border']};
         border-right: 3px solid {p['vpn']};
-        border-radius: 6px;
+        border-radius: 8px;
     }}
     QFrame#EmptyState {{
         background-color: {p['surface_alt']};
         border: 1px dashed {p['border_strong']};
-        border-radius: 6px;
+        border-radius: 8px;
     }}
     QFrame#WarningBanner {{
         background-color: {p['warn_bg']};
         border: 1px solid {p['warn_border']};
-        border-radius: 4px;
+        border-radius: 6px;
     }}
     QFrame#SuccessBanner {{
         background-color: {p['ok_bg']};
         border: 1px solid {p['ok_border']};
-        border-radius: 4px;
+        border-radius: 6px;
     }}
     QFrame#ErrorBanner {{
         background-color: {p['err_bg']};
         border: 1px solid {p['err_border']};
-        border-radius: 4px;
+        border-radius: 6px;
     }}
     QFrame#InfoBanner {{
         background-color: {p['info_bg']};
         border: 1px solid {p['info_border']};
-        border-radius: 4px;
+        border-radius: 6px;
     }}
     QFrame#Divider {{
         background-color: {p['border']};
@@ -329,7 +346,7 @@ def build_stylesheet(theme_name: str, font_family: str = "Vazirmatn UI") -> str:
         background-color: {p['surface_alt']};
         border: 1px solid {p['border']};
         border-radius: 6px;
-        padding: 5px 12px;
+        padding: 5px 14px;
         color: {p['text']};
         font-size: 12px;
         font-weight: 500;
@@ -346,6 +363,12 @@ def build_stylesheet(theme_name: str, font_family: str = "Vazirmatn UI") -> str:
         color: {p['muted']};
         background-color: {p['bg']};
         border-color: {p['border']};
+    }}
+    QPushButton[compact="true"] {{
+        padding: 3px 10px;
+        font-size: 11.5px;
+        min-height: 18px;
+        border-radius: 5px;
     }}
     QPushButton#PrimaryButton {{
         background-color: {p['accent']};
@@ -383,9 +406,10 @@ def build_stylesheet(theme_name: str, font_family: str = "Vazirmatn UI") -> str:
     QPushButton#GhostButton {{
         background-color: transparent;
         border: 1px solid {p['border']};
-        border-radius: 4px;
+        border-radius: 6px;
         color: {p['text_secondary']};
-        padding: 3px 9px;
+        padding: 4px 10px;
+        min-height: 20px;
     }}
     QPushButton#GhostButton:hover {{
         background-color: {p['surface_alt']};
@@ -398,44 +422,49 @@ def build_stylesheet(theme_name: str, font_family: str = "Vazirmatn UI") -> str:
     QLineEdit, QPlainTextEdit, QComboBox {{
         background-color: {p['bg']};
         border: 1px solid {p['border_strong']};
-        border-radius: 4px;
-        padding: 4px 9px;
+        border-radius: 6px;
+        padding: 5px 10px;
         color: {p['text']};
         font-size: 12px;
         selection-background-color: {p['selection']};
+    }}
+    QLineEdit, QComboBox {{
+        min-height: 20px;
     }}
     QPlainTextEdit#LogViewer {{
         font-family: "Cascadia Mono", "Consolas", monospace;
         font-size: 11px;
         background-color: {p['bg']};
         border: 1px solid {p['border']};
-        border-radius: 4px;
-        padding: 8px;
+        border-radius: 6px;
+        padding: 10px;
         color: {p['text_secondary']};
     }}
     QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus {{
         border: 1px solid {p['focus']};
     }}
     QComboBox {{
-        padding: 4px 10px 4px 26px;
+        padding: 5px 10px 5px 28px;
     }}
     QComboBox::drop-down {{
         subcontrol-origin: padding;
         subcontrol-position: center left;
         border: none;
-        width: 22px;
+        width: 24px;
     }}
     QComboBox QAbstractItemView {{
         background-color: {p['surface']};
         border: 1px solid {p['border_strong']};
+        border-radius: 6px;
         selection-background-color: {p['selection']};
         color: {p['text']};
+        padding: 4px;
     }}
     QTableWidget {{
         background-color: {p['surface']};
         border: 1px solid {p['border']};
-        border-radius: 6px;
-        gridline-color: {p['border']};
+        border-radius: 8px;
+        gridline-color: {p['hairline']};
         alternate-background-color: {p['surface_alt']};
         selection-background-color: {p['selection']};
         selection-color: {p['text']};
@@ -443,15 +472,22 @@ def build_stylesheet(theme_name: str, font_family: str = "Vazirmatn UI") -> str:
         outline: 0;
     }}
     QTableWidget::item {{
-        padding: 4px 8px;
-        border-bottom: 1px solid {p['border']};
+        padding: 5px 10px;
+        border-bottom: 1px solid {p['hairline']};
+    }}
+    QTableWidget::item:hover {{
+        background-color: {p['row_hover']};
+    }}
+    QTableWidget::item:selected {{
+        background-color: {p['selection']};
+        color: {p['text']};
     }}
     QHeaderView::section {{
         background-color: {p['surface_alt']};
         color: {p['muted']};
         border: none;
         border-bottom: 1px solid {p['border_strong']};
-        padding: 6px 8px;
+        padding: 7px 10px;
         font-weight: 600;
         font-size: 11px;
     }}

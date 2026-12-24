@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from vpn_bypass_manager.core.registry import DomainRegistry
-from vpn_bypass_manager.ui.widgets.components import PageHeader, make_divider, make_mono_label
+from vpn_bypass_manager.ui.widgets.components import PageHeader, make_divider, make_mono_label, make_rtl_label
 
 
 class SettingsPage(QWidget):
@@ -36,7 +36,7 @@ class SettingsPage(QWidget):
         self.registry = registry
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(20, 16, 20, 16)
+        root.setContentsMargins(24, 16, 24, 16)
         root.setSpacing(12)
 
         hdr = PageHeader(
@@ -64,13 +64,12 @@ class SettingsPage(QWidget):
         l0 = QVBoxLayout(p0)
         l0.setContentsMargins(16, 13, 16, 13)
         l0.setSpacing(8)
-        l0_t = QLabel("ظاهر برنامه")
-        l0_t.setObjectName("SectionTitle")
+        l0_t = make_rtl_label("ظاهر برنامه", "SectionTitle")
         l0.addWidget(l0_t)
         l0.addWidget(make_divider())
 
         t_row = QHBoxLayout()
-        t_lbl = QLabel("پوسته ظاهری")
+        t_lbl = make_rtl_label("پوسته ظاهری")
         self.theme_combo = QComboBox()
         self.theme_combo.addItem("حالت تاریک (Slate Dark)", "dark")
         self.theme_combo.addItem("حالت روشن (Clean Light)", "light")
@@ -88,8 +87,7 @@ class SettingsPage(QWidget):
         l1 = QVBoxLayout(p1)
         l1.setContentsMargins(16, 13, 16, 13)
         l1.setSpacing(9)
-        l1_t = QLabel("همگام‌سازی خودکار، بررسی مسیر و UAC")
-        l1_t.setObjectName("SectionTitle")
+        l1_t = make_rtl_label("همگام‌سازی خودکار، بررسی مسیر و UAC", "SectionTitle")
         l1.addWidget(l1_t)
         l1.addWidget(make_divider())
 
@@ -118,8 +116,7 @@ class SettingsPage(QWidget):
         l2.setContentsMargins(16, 13, 16, 13)
         l2.setSpacing(9)
 
-        p2_title = QLabel("مسیر پوشه کلاینت‌ها (خالی = شناسایی خودکار)")
-        p2_title.setObjectName("SectionTitle")
+        p2_title = make_rtl_label("مسیر پوشه کلاینت‌ها (خالی = شناسایی خودکار)", "SectionTitle")
         l2.addWidget(p2_title)
         l2.addWidget(make_divider())
 
@@ -137,9 +134,7 @@ class SettingsPage(QWidget):
         btn_row.addWidget(save_btn)
         l2.addLayout(btn_row)
 
-        self.save_status_lbl = QLabel("")
-        self.save_status_lbl.setObjectName("OkText")
-        self.save_status_lbl.setWordWrap(True)
+        self.save_status_lbl = make_rtl_label("", "OkText", word_wrap=True)
         self.save_status_lbl.hide()
         l2.addWidget(self.save_status_lbl)
         body_lay.addWidget(p2)
@@ -152,13 +147,12 @@ class SettingsPage(QWidget):
         lw.setSpacing(10)
         w_col = QVBoxLayout()
         w_col.setSpacing(2)
-        w_cap = QLabel("شناسایی هوشمند سیستم و تنظیم اولیه")
-        w_cap.setObjectName("SectionTitle")
-        w_desc = QLabel(
-            "بررسی مجدد کلاینت‌های VPN نصب‌شده، کارت‌های شبکه مجازی و دانلود منیجرها بدون تغییر تنظیمات شبکه"
+        w_cap = make_rtl_label("شناسایی هوشمند سیستم و تنظیم اولیه", "SectionTitle")
+        w_desc = make_rtl_label(
+            "بررسی مجدد کلاینت‌های VPN نصب‌شده، کارت‌های شبکه مجازی و دانلود منیجرها بدون تغییر تنظیمات شبکه",
+            "Muted",
+            word_wrap=True,
         )
-        w_desc.setObjectName("Muted")
-        w_desc.setWordWrap(True)
         w_col.addWidget(w_cap)
         w_col.addWidget(w_desc)
         wizard_btn = QPushButton("اجرای مجدد جادوگر شناسایی")
@@ -175,9 +169,8 @@ class SettingsPage(QWidget):
         l3.setSpacing(10)
         d_col = QVBoxLayout()
         d_col.setSpacing(2)
-        d_cap = QLabel("مسیر داده‌ها، پشتیبان‌ها و گزارش‌ها")
-        d_cap.setObjectName("SectionTitle")
-        d_path = make_mono_label(str(self.registry.data_dir))
+        d_cap = make_rtl_label("مسیر داده‌ها، پشتیبان‌ها و گزارش‌ها", "SectionTitle")
+        d_path = make_mono_label(str(self.registry.data_dir), align_right=True)
         d_path.setWordWrap(True)
         d_col.addWidget(d_cap)
         d_col.addWidget(d_path)
@@ -194,14 +187,13 @@ class SettingsPage(QWidget):
         self.load_from_settings()
 
     def _add_path_row(self, parent_lay: QVBoxLayout, label_text: str) -> QLineEdit:
-        lbl = QLabel(label_text)
-        lbl.setObjectName("SecondaryText")
+        lbl = make_rtl_label(label_text, "SecondaryText")
         parent_lay.addWidget(lbl)
         row = QHBoxLayout()
         row.setSpacing(8)
         edit = QLineEdit()
         edit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
-        edit.setPlaceholderText("Auto-detect")
+        edit.setPlaceholderText("C:\\Program Files\\...  (Auto)")
         browse = QPushButton("انتخاب پوشه…")
         browse.clicked.connect(lambda: self._browse_dir(edit))
         row.addWidget(edit, 1)

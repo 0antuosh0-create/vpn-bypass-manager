@@ -30,12 +30,16 @@ from vpn_bypass_manager.core.models import ClientStatus
 from vpn_bypass_manager.core.registry import DomainRegistry
 from vpn_bypass_manager.ui import fa_num
 from vpn_bypass_manager.ui.widgets.components import (
+    ABS_LEFT,
+    ABS_RIGHT,
     EmptyState,
     PageHeader,
     clear_table_clean,
     make_badge,
     make_divider,
+    make_rtl_label,
     make_status_dot,
+    set_table_headers,
 )
 from vpn_bypass_manager.ui.widgets.motion import ToggleSwitch
 
@@ -53,7 +57,7 @@ class DownloadsPage(QWidget):
         self._last_statuses: list[ClientStatus] = []
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(20, 16, 20, 16)
+        root.setContentsMargins(24, 16, 24, 16)
         root.setSpacing(12)
 
         hdr = PageHeader(
@@ -91,8 +95,7 @@ class DownloadsPage(QWidget):
         cv.setSpacing(8)
         cv_top = QHBoxLayout()
         self.dot_vpn = make_status_dot("info", 9)
-        cv_title = QLabel("دانلود از طریق VPN")
-        cv_title.setObjectName("SectionTitle")
+        cv_title = make_rtl_label("دانلود از طریق VPN", "SectionTitle")
         self.badge_vpn = make_badge("فعال", "info")
         cv_top.addWidget(self.dot_vpn)
         cv_top.addWidget(cv_title)
@@ -100,12 +103,12 @@ class DownloadsPage(QWidget):
         cv_top.addWidget(self.badge_vpn)
         cv.addLayout(cv_top)
 
-        cv_desc = QLabel(
+        cv_desc = make_rtl_label(
             "ترافیک دانلود منیجرها (مثل IDM) و دامنه‌های دانلود این صفحه از تونل رمزنگاری‌شده VPN عبور می‌کند. "
-            "استثناهای ثبت‌شده در صفحه «قوانین دامنه» بدون تغییر مستقیم باقی می‌مانند."
+            "استثناهای ثبت‌شده در صفحه «قوانین دامنه» بدون تغییر مستقیم باقی می‌مانند.",
+            "SecondaryText",
+            word_wrap=True,
         )
-        cv_desc.setObjectName("SecondaryText")
-        cv_desc.setWordWrap(True)
         cv.addWidget(cv_desc)
         cv.addStretch()
         self.btn_mode_vpn = QPushButton("فعال‌سازی عبور از VPN")
@@ -121,8 +124,7 @@ class DownloadsPage(QWidget):
         cd.setSpacing(8)
         cd_top = QHBoxLayout()
         self.dot_direct = make_status_dot("ok", 9)
-        cd_title = QLabel("دانلود مستقیم بدون VPN")
-        cd_title.setObjectName("SectionTitle")
+        cd_title = make_rtl_label("دانلود مستقیم بدون VPN", "SectionTitle")
         self.badge_direct = make_badge("فعال", "ok")
         cd_top.addWidget(self.dot_direct)
         cd_top.addWidget(cd_title)
@@ -130,12 +132,12 @@ class DownloadsPage(QWidget):
         cd_top.addWidget(self.badge_direct)
         cd.addLayout(cd_top)
 
-        cd_desc = QLabel(
+        cd_desc = make_rtl_label(
             "برنامه‌های دانلود فعال (TCP و UDP) و دامنه‌های دانلود زیر از VPN عبور نمی‌کنند و مستقیماً از اینترنت عادی "
-            "استفاده می‌کنند. مناسب برای سرعت بیشتر و کاهش مصرف حجم VPN."
+            "استفاده می‌کنند. مناسب برای سرعت بیشتر و کاهش مصرف حجم VPN.",
+            "SecondaryText",
+            word_wrap=True,
         )
-        cd_desc.setObjectName("SecondaryText")
-        cd_desc.setWordWrap(True)
         cd.addWidget(cd_desc)
         cd.addStretch()
         self.btn_mode_direct = QPushButton("فعال‌سازی دانلود مستقیم")
@@ -155,8 +157,7 @@ class DownloadsPage(QWidget):
         sp_lay.setSpacing(8)
 
         sp_hdr = QHBoxLayout()
-        sp_title = QLabel("وضعیت اعمال روی کلاینت‌ها")
-        sp_title.setObjectName("SectionTitle")
+        sp_title = make_rtl_label("وضعیت اعمال روی کلاینت‌ها", "SectionTitle")
         sp_hdr.addWidget(sp_title)
         sp_hdr.addStretch()
         self.overall_dl_badge = make_badge("در حال بررسی…", "neutral")
@@ -184,8 +185,7 @@ class DownloadsPage(QWidget):
         al.setSpacing(10)
 
         a_hdr = QHBoxLayout()
-        a_title = QLabel("برنامه‌های دانلود (مسیریابی فرآیندی TCP و UDP در حالت TUN)")
-        a_title.setObjectName("SectionTitle")
+        a_title = make_rtl_label("برنامه‌های دانلود (مسیریابی فرآیندی TCP و UDP در حالت TUN)", "SectionTitle")
         a_hdr.addWidget(a_title)
         a_hdr.addStretch()
         al.addLayout(a_hdr)
@@ -194,7 +194,7 @@ class DownloadsPage(QWidget):
         add_app_row.setSpacing(8)
         self.app_input = QLineEdit()
         self.app_input.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
-        self.app_input.setPlaceholderText("مثال: MyDownloader.exe یا مسیر کامل فایل")
+        self.app_input.setPlaceholderText("IDMan.exe  |  C:\\Tools\\aria2c.exe")
         self.app_input.returnPressed.connect(self._on_add_app)
         btn_browse_app = QPushButton("انتخاب فایل…")
         btn_browse_app.clicked.connect(self._on_browse_app)
@@ -205,14 +205,18 @@ class DownloadsPage(QWidget):
         add_app_row.addWidget(btn_add_app)
         al.addLayout(add_app_row)
 
-        self.app_error = QLabel("")
-        self.app_error.setObjectName("ErrorText")
-        self.app_error.setWordWrap(True)
+        self.app_error = make_rtl_label("", "ErrorText", word_wrap=True)
         self.app_error.hide()
         al.addWidget(self.app_error)
 
         self.apps_table = QTableWidget(0, 5)
-        self.apps_table.setHorizontalHeaderLabels(["فعال", "نام برنامه", "فایل اجرایی", "وضعیت نصب", "حذف"])
+        set_table_headers(self.apps_table, [
+            ("فعال", Qt.AlignmentFlag.AlignCenter),
+            ("نام برنامه", Qt.AlignmentFlag.AlignRight),
+            ("فایل اجرایی", Qt.AlignmentFlag.AlignLeft),
+            ("وضعیت نصب", Qt.AlignmentFlag.AlignCenter),
+            ("حذف", Qt.AlignmentFlag.AlignCenter),
+        ])
         self.apps_table.setAlternatingRowColors(True)
         self.apps_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.apps_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -241,8 +245,7 @@ class DownloadsPage(QWidget):
         dl.setSpacing(10)
 
         d_hdr = QHBoxLayout()
-        d_title = QLabel("دامنه‌های دانلود (اختیاری — ویژه دانلود مستقیم در مرورگر)")
-        d_title.setObjectName("SectionTitle")
+        d_title = make_rtl_label("دامنه‌های دانلود (اختیاری — ویژه دانلود مستقیم در مرورگر)", "SectionTitle")
         btn_presets = QPushButton("افزودن سایت‌های دانلود رایج")
         btn_presets.clicked.connect(self._on_add_presets)
         d_hdr.addWidget(d_title)
@@ -250,12 +253,12 @@ class DownloadsPage(QWidget):
         d_hdr.addWidget(btn_presets)
         dl.addLayout(d_hdr)
 
-        d_hint = QLabel(
+        d_hint = make_rtl_label(
             "این دامنه‌ها فقط زمانی که «دانلود مستقیم بدون VPN» فعال است از VPN عبور نمی‌کنند. "
-            "قوانین صفحه «قوانین دامنه» مستقل هستند و با تغییر این حالت حذف نمی‌شوند."
+            "قوانین صفحه «قوانین دامنه» مستقل هستند و با تغییر این حالت حذف نمی‌شوند.",
+            "Muted",
+            word_wrap=True,
         )
-        d_hint.setObjectName("Muted")
-        d_hint.setWordWrap(True)
         dl.addWidget(d_hint)
 
         add_dom_row = QHBoxLayout()
@@ -277,13 +280,18 @@ class DownloadsPage(QWidget):
         add_dom_row.addWidget(btn_add_dom)
         dl.addLayout(add_dom_row)
 
-        self.dl_dom_error = QLabel("")
-        self.dl_dom_error.setObjectName("ErrorText")
+        self.dl_dom_error = make_rtl_label("", "ErrorText", word_wrap=True)
         self.dl_dom_error.hide()
         dl.addWidget(self.dl_dom_error)
 
         self.dom_table = QTableWidget(0, 5)
-        self.dom_table.setHorizontalHeaderLabels(["فعال", "دامنه", "محدوده", "برچسب", "حذف"])
+        set_table_headers(self.dom_table, [
+            ("فعال", Qt.AlignmentFlag.AlignCenter),
+            ("دامنه", Qt.AlignmentFlag.AlignLeft),
+            ("محدوده", Qt.AlignmentFlag.AlignCenter),
+            ("برچسب", Qt.AlignmentFlag.AlignRight),
+            ("حذف", Qt.AlignmentFlag.AlignCenter),
+        ])
         self.dom_table.setAlternatingRowColors(True)
         self.dom_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.dom_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -316,14 +324,13 @@ class DownloadsPage(QWidget):
         nl = QVBoxLayout(note_card)
         nl.setContentsMargins(14, 10, 14, 10)
         nl.setSpacing(3)
-        nt = QLabel("محدودیت فنی رمزنگاری HTTPS / QUIC")
-        nt.setObjectName("MetricLabel")
-        nb = QLabel(
+        nt = make_rtl_label("محدودیت فنی رمزنگاری HTTPS / QUIC", "MetricLabel")
+        nb = make_rtl_label(
             "بدون بازرسی غیرایمن TLS (MITM)، تفکیک دانلود فایل داخل مرورگر از وب‌گردی عادی روی همان دامنه (مثل github.com) ممکن نیست. "
-            "برای دقت کامل، از دانلود منیجرهایی مثل IDM (شناسایی‌شده) یا فهرست دامنه‌های دانلود استفاده کنید."
+            "برای دقت کامل، از دانلود منیجرهایی مثل IDM (شناسایی‌شده) یا فهرست دامنه‌های دانلود استفاده کنید.",
+            "Muted",
+            word_wrap=True,
         )
-        nb.setObjectName("Muted")
-        nb.setWordWrap(True)
         nl.addWidget(nt)
         nl.addWidget(nb)
         body_lay.addWidget(note_card)
@@ -390,8 +397,7 @@ class DownloadsPage(QWidget):
 
         prev_dl_badge = self.overall_dl_badge.property("badge")
         if not supported:
-            lbl = QLabel("در حال بررسی وضعیت کلاینت‌های VPN…")
-            lbl.setObjectName("Muted")
+            lbl = make_rtl_label("در حال بررسی وضعیت کلاینت‌های VPN…", "Muted")
             self.client_rows_lay.addWidget(lbl)
             self.overall_dl_badge.setText("در حال بررسی")
             new_dl_badge = "neutral"
@@ -407,10 +413,10 @@ class DownloadsPage(QWidget):
                 rl.setContentsMargins(10, 7, 10, 7)
                 rl.setSpacing(8)
                 rl.addWidget(make_status_dot("ok" if s.download_in_sync and not s.restart_required else "warn", 7))
-                rl.addWidget(QLabel(s.display_name))
+                name_lbl = make_rtl_label(s.display_name)
+                rl.addWidget(name_lbl)
                 mode_txt = f"\u2066{s.active_mode}\u2069" if s.active_mode else "نامشخص"
-                mode_lbl = QLabel(f"حالت: {mode_txt}")
-                mode_lbl.setObjectName("Muted")
+                mode_lbl = make_rtl_label(f"حالت: {mode_txt}", "Muted")
                 rl.addWidget(mode_lbl)
                 rl.addStretch()
                 rl.addWidget(make_badge(f"{fa_num(s.managed_download_app_count)} برنامه مستقیم", "info"))
@@ -453,11 +459,13 @@ class DownloadsPage(QWidget):
                 cl.addWidget(chk)
                 self.apps_table.setCellWidget(idx, 0, chk_wrap)
 
-                self.apps_table.setItem(idx, 1, QTableWidgetItem(app.display_name or app.exe_name))
+                app_name_item = QTableWidgetItem(app.display_name or app.exe_name)
+                app_name_item.setTextAlignment(ABS_RIGHT)
+                self.apps_table.setItem(idx, 1, app_name_item)
 
                 exe_item = QTableWidgetItem(app.exe_name)
                 exe_item.setFont(mono_font)
-                exe_item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+                exe_item.setTextAlignment(ABS_LEFT)
                 self.apps_table.setItem(idx, 2, exe_item)
 
                 detected = discover_installed_path(app.exe_name, app.custom_path)
@@ -485,6 +493,7 @@ class DownloadsPage(QWidget):
                     al.setAlignment(Qt.AlignmentFlag.AlignCenter)
                     btn_del = QPushButton("حذف")
                     btn_del.setObjectName("DangerButton")
+                    btn_del.setProperty("compact", True)
                     btn_del.clicked.connect(lambda _c=False, aid=app.id: self._on_remove_app(aid))
                     al.addWidget(btn_del)
                     self.apps_table.setCellWidget(idx, 4, act_wrap)
@@ -516,7 +525,7 @@ class DownloadsPage(QWidget):
 
                 dom_item = QTableWidgetItem(rule.domain)
                 dom_item.setFont(mono_font)
-                dom_item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+                dom_item.setTextAlignment(ABS_LEFT)
                 self.dom_table.setItem(idx, 1, dom_item)
 
                 scope_txt = "دامنه + زیردامنه‌ها" if rule.include_subdomains else "فقط دامنه دقیق"
@@ -524,7 +533,9 @@ class DownloadsPage(QWidget):
                 scope_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 self.dom_table.setItem(idx, 2, scope_item)
 
-                self.dom_table.setItem(idx, 3, QTableWidgetItem(rule.label or "—"))
+                lbl_item = QTableWidgetItem(rule.label or "—")
+                lbl_item.setTextAlignment(ABS_RIGHT)
+                self.dom_table.setItem(idx, 3, lbl_item)
 
                 act_wrap = QWidget()
                 al = QHBoxLayout(act_wrap)
@@ -532,6 +543,7 @@ class DownloadsPage(QWidget):
                 al.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 btn_del = QPushButton("حذف")
                 btn_del.setObjectName("DangerButton")
+                btn_del.setProperty("compact", True)
                 btn_del.clicked.connect(lambda _c=False, rid=rule.id: self._on_remove_dl_domain(rid))
                 al.addWidget(btn_del)
                 self.dom_table.setCellWidget(idx, 4, act_wrap)

@@ -26,6 +26,7 @@ from vpn_bypass_manager.ui.widgets.components import (
     PageHeader,
     make_badge,
     make_divider,
+    make_rtl_label,
     make_status_dot,
 )
 from vpn_bypass_manager.ui.widgets.telemetry import LiveTrafficCard
@@ -55,8 +56,8 @@ class OverviewPage(QWidget):
         self._last_statuses_cache: list[ClientStatus] = []
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(16, 12, 16, 12)
-        root.setSpacing(10)
+        root.setContentsMargins(24, 16, 24, 16)
+        root.setSpacing(12)
 
         hdr = PageHeader(
             "نمای کلی",
@@ -95,11 +96,8 @@ class OverviewPage(QWidget):
         attn_lay.setSpacing(10)
         attn_text_col = QVBoxLayout()
         attn_text_col.setSpacing(2)
-        self.attn_title = QLabel("نیاز به اقدام")
-        self.attn_title.setObjectName("WarningText")
-        self.attn_body = QLabel("")
-        self.attn_body.setObjectName("SecondaryText")
-        self.attn_body.setWordWrap(True)
+        self.attn_title = make_rtl_label("نیاز به اقدام", "WarningText")
+        self.attn_body = make_rtl_label("", "SecondaryText", word_wrap=True)
         attn_text_col.addWidget(self.attn_title)
         attn_text_col.addWidget(self.attn_body)
         attn_lay.addLayout(attn_text_col, 1)
@@ -147,8 +145,7 @@ class OverviewPage(QWidget):
         cp_lay.setContentsMargins(14, 12, 14, 12)
         cp_lay.setSpacing(8)
         c_hdr = QHBoxLayout()
-        c_title = QLabel("کلاینت‌های VPN")
-        c_title.setObjectName("SectionTitle")
+        c_title = make_rtl_label("کلاینت‌های VPN", "SectionTitle")
         c_more = QPushButton("مدیریت کلاینت‌ها")
         c_more.setObjectName("GhostButton")
         c_more.clicked.connect(self.open_clients_requested.emit)
@@ -170,8 +167,7 @@ class OverviewPage(QWidget):
         op_lay.setContentsMargins(14, 12, 14, 12)
         op_lay.setSpacing(8)
         o_hdr = QHBoxLayout()
-        o_title = QLabel("عملیات اخیر")
-        o_title.setObjectName("SectionTitle")
+        o_title = make_rtl_label("عملیات اخیر", "SectionTitle")
         o_more = QPushButton("گزارش و عیب‌یابی")
         o_more.setObjectName("GhostButton")
         o_more.clicked.connect(self.open_logs_requested.emit)
@@ -394,7 +390,7 @@ class OverviewPage(QWidget):
                 info_col.setSpacing(2)
                 name = QLabel(s.display_name)
                 name.setObjectName("SectionTitle")
-                name.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                name.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
                 meta_parts = []
                 if s.installed:
                     if s.active_mode:
@@ -409,7 +405,7 @@ class OverviewPage(QWidget):
                     meta_parts.append("نصب‌نشده")
                 meta = QLabel("  •  ".join(meta_parts))
                 meta.setObjectName("Muted")
-                meta.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                meta.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
                 info_col.addWidget(name)
                 info_col.addWidget(meta)
                 rl.addLayout(info_col, 1)
@@ -449,7 +445,7 @@ class OverviewPage(QWidget):
                 msg = QLabel(op.summary)
                 msg.setWordWrap(True)
                 msg.setObjectName("SecondaryText")
-                msg.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                msg.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
                 fl.addWidget(msg, 1)
                 ts = QLabel(format_iso_short_fa(op.timestamp))
                 ts.setObjectName("Muted")

@@ -63,9 +63,39 @@ def test_topology_actionable_inspector_keyboard_and_states(tmp_path: Path) -> No
     view.refresh_requested.connect(lambda: refreshes.append(True))
     view.toast_requested.connect(lambda m, _k: toasts.append(m))
 
-    # Select v2rayN -> copy & quick-action visible and working
+    # Zero layout shift check across empty -> short -> long-path selections
+    view.show()
+    app.processEvents()
+    g_empty = (
+        view._inspector.width(),
+        view._inspector.height(),
+        view._canvas.width(),
+        view._canvas.height(),
+        view._insp_actions_host.y(),
+    )
+    view._canvas._set_selected("policy")
+    app.processEvents()
+    g_short = (
+        view._inspector.width(),
+        view._inspector.height(),
+        view._canvas.width(),
+        view._canvas.height(),
+        view._insp_actions_host.y(),
+    )
+
+    # Select v2rayN -> copy & quick-action enabled and working with ZERO layout shift
     view._canvas._set_selected("client:v2rayn")
-    assert not view._insp_actions_host.isHidden()
+    app.processEvents()
+    g_long = (
+        view._inspector.width(),
+        view._inspector.height(),
+        view._canvas.width(),
+        view._canvas.height(),
+        view._insp_actions_host.y(),
+    )
+    assert g_empty == g_short == g_long, f"Layout shift detected: {g_empty} vs {g_short} vs {g_long}"
+    assert view._btn_quick_action.isEnabled()
+    assert view._btn_copy.isEnabled()
     assert view._btn_quick_action.text() == "مدیریت کلاینت"
     view._on_copy_clicked()
     assert view._btn_copy.text() == "کپی شد ✓"
@@ -74,11 +104,13 @@ def test_topology_actionable_inspector_keyboard_and_states(tmp_path: Path) -> No
     view._on_quick_action_clicked()
     assert actions == [("open_clients", "client:v2rayn")]
 
-    # Esc deselects node; R triggers refresh
+    # Esc deselects node (action bar stays pinned, buttons disabled); R triggers refresh
     esc = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier)
     view._canvas.keyPressEvent(esc)
     assert view._canvas.selected_node_id() == ""
     assert not view._insp_empty.isHidden()
+    assert not view._btn_copy.isEnabled()
+    assert not view._btn_quick_action.isEnabled()
 
     r_key = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_R, Qt.KeyboardModifier.NoModifier)
     view._canvas.keyPressEvent(r_key)

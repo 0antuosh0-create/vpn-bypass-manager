@@ -446,7 +446,7 @@ class SetupWizardDialog(QDialog):
         row.setSpacing(6)
         edit = QLineEdit(initial)
         edit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
-        edit.setPlaceholderText("Auto-detect")
+        edit.setPlaceholderText("C:\\Program Files\\...  (Auto)")
         browse = QPushButton("انتخاب پوشه…")
         browse.clicked.connect(lambda: self._browse_folder(edit))
         row.addWidget(edit, 1)
@@ -478,7 +478,7 @@ class SetupWizardDialog(QDialog):
         self.summary_body = QLabel("")
         self.summary_body.setObjectName("SecondaryText")
         self.summary_body.setWordWrap(True)
-        self.summary_body.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
+        self.summary_body.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignTop)
         sl.addWidget(self.summary_body)
         lay.addWidget(self.summary_panel)
 
@@ -712,7 +712,7 @@ class SetupWizardDialog(QDialog):
             g_lbl = QLabel(f"\u200f{c.guidance}")
             g_lbl.setObjectName("Muted")
             g_lbl.setWordWrap(True)
-            g_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            g_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
             lay.addWidget(g_lbl)
         return card
 

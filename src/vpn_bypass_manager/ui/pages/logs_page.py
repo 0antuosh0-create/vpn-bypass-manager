@@ -27,12 +27,16 @@ from PySide6.QtWidgets import (
 from vpn_bypass_manager.core.registry import DomainRegistry
 from vpn_bypass_manager.ui import fa_num, format_iso_short_fa
 from vpn_bypass_manager.ui.widgets.components import (
+    ABS_LEFT,
+    ABS_RIGHT,
     EmptyState,
     PageHeader,
     clear_table_clean,
     make_badge,
     make_divider,
     make_mono_label,
+    make_rtl_label,
+    set_table_headers,
 )
 
 
@@ -48,7 +52,7 @@ class LogsPage(QWidget):
         self._raw_log_lines: deque[str] = deque(maxlen=300)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(20, 16, 20, 16)
+        root.setContentsMargins(24, 16, 24, 16)
         root.setSpacing(12)
 
         hdr = PageHeader(
@@ -80,8 +84,7 @@ class LogsPage(QWidget):
         nl.setContentsMargins(14, 12, 14, 12)
         nl.setSpacing(8)
         nh = QHBoxLayout()
-        nt = QLabel("وضعیت شبکه و DNS (فقط‌خواندنی)")
-        nt.setObjectName("SectionTitle")
+        nt = make_rtl_label("وضعیت شبکه و DNS (فقط‌خواندنی)", "SectionTitle")
         self.ipv6_badge = make_badge("IPv6: نامشخص", "neutral")
         nh.addWidget(nt)
         nh.addStretch()
@@ -89,17 +92,20 @@ class LogsPage(QWidget):
         nl.addLayout(nh)
         nl.addWidget(make_divider())
 
-        self.routes_val = make_mono_label("در حال خواندن مسیرهای شبکه…")
+        self.routes_val = make_mono_label("در حال خواندن مسیرهای شبکه…", align_right=True)
         self.routes_val.setWordWrap(True)
         routes_row = QHBoxLayout()
-        routes_cap = QLabel("مسیر پیش‌فرض \u2066IPv4\u2069:")
-        routes_cap.setObjectName("Muted")
+        routes_cap = make_rtl_label("مسیر پیش‌فرض \u2066IPv4\u2069:", "Muted")
         routes_row.addWidget(routes_cap)
         routes_row.addWidget(self.routes_val, 1)
         nl.addLayout(routes_row)
 
         self.dns_table = QTableWidget(0, 3)
-        self.dns_table.setHorizontalHeaderLabels(["رابط شبکه", "خانواده", "سرورهای DNS"])
+        set_table_headers(self.dns_table, [
+            ("رابط شبکه", Qt.AlignmentFlag.AlignLeft),
+            ("خانواده", Qt.AlignmentFlag.AlignCenter),
+            ("سرورهای DNS", Qt.AlignmentFlag.AlignLeft),
+        ])
         self.dns_table.setAlternatingRowColors(True)
         self.dns_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.dns_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -122,12 +128,16 @@ class LogsPage(QWidget):
         ol = QVBoxLayout(op_panel)
         ol.setContentsMargins(14, 12, 14, 12)
         ol.setSpacing(8)
-        ot = QLabel("تاریخچه عملیات برنامه")
-        ot.setObjectName("SectionTitle")
+        ot = make_rtl_label("تاریخچه عملیات برنامه", "SectionTitle")
         ol.addWidget(ot)
 
         self.ops_table = QTableWidget(0, 4)
-        self.ops_table.setHorizontalHeaderLabels(["زمان", "وضعیت", "شرح عملیات", "جزئیات"])
+        set_table_headers(self.ops_table, [
+            ("زمان", Qt.AlignmentFlag.AlignRight),
+            ("وضعیت", Qt.AlignmentFlag.AlignCenter),
+            ("شرح عملیات", Qt.AlignmentFlag.AlignRight),
+            ("جزئیات", Qt.AlignmentFlag.AlignRight),
+        ])
         self.ops_table.setAlternatingRowColors(True)
         self.ops_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.ops_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -160,8 +170,7 @@ class LogsPage(QWidget):
         ll.setSpacing(8)
 
         lh = QHBoxLayout()
-        lt = QLabel("گزارش فنی (app.log — اطلاعات حساس حذف‌شده)")
-        lt.setObjectName("SectionTitle")
+        lt = make_rtl_label("گزارش فنی (app.log — اطلاعات حساس حذف‌شده)", "SectionTitle")
         self.level_combo = QComboBox()
         self.level_combo.addItem("همه سطوح", "ALL")
         self.level_combo.addItem("INFO", "INFO")
@@ -226,14 +235,14 @@ class LogsPage(QWidget):
                     addrs = [addrs]
                 a_item = QTableWidgetItem(alias)
                 a_item.setFont(mono_font)
-                a_item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+                a_item.setTextAlignment(ABS_LEFT)
                 self.dns_table.setItem(idx, 0, a_item)
                 fam_item = QTableWidgetItem(fam)
                 fam_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 self.dns_table.setItem(idx, 1, fam_item)
                 s_item = QTableWidgetItem("\u2066" + ", ".join(str(x) for x in addrs) + "\u2069")
                 s_item.setFont(mono_font)
-                s_item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+                s_item.setTextAlignment(ABS_LEFT)
                 self.dns_table.setItem(idx, 2, s_item)
         finally:
             self.dns_table.setUpdatesEnabled(True)
@@ -248,7 +257,9 @@ class LogsPage(QWidget):
             clear_table_clean(self.ops_table)
             self.ops_table.setRowCount(len(ops))
             for idx, op in enumerate(ops):
-                self.ops_table.setItem(idx, 0, QTableWidgetItem(format_iso_short_fa(op.timestamp)))
+                ts_item = QTableWidgetItem(format_iso_short_fa(op.timestamp))
+                ts_item.setTextAlignment(ABS_RIGHT)
+                self.ops_table.setItem(idx, 0, ts_item)
                 bw = QWidget()
                 bl = QHBoxLayout(bw)
                 bl.setContentsMargins(4, 0, 4, 0)
@@ -257,8 +268,11 @@ class LogsPage(QWidget):
                 b_txt = "موفق" if op.status == "success" else ("ناقص" if op.status == "partial" else "ناموفق")
                 bl.addWidget(make_badge(b_txt, b_kind))
                 self.ops_table.setCellWidget(idx, 1, bw)
-                self.ops_table.setItem(idx, 2, QTableWidgetItem(op.summary))
+                sum_item = QTableWidgetItem(op.summary)
+                sum_item.setTextAlignment(ABS_RIGHT)
+                self.ops_table.setItem(idx, 2, sum_item)
                 det_item = QTableWidgetItem(op.details or "—")
+                det_item.setTextAlignment(ABS_RIGHT)
                 det_item.setToolTip(op.details or "")
                 self.ops_table.setItem(idx, 3, det_item)
         finally:
