@@ -56,8 +56,8 @@ class OverviewPage(QWidget):
         self._last_statuses_cache: list[ClientStatus] = []
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(24, 16, 24, 16)
-        root.setSpacing(12)
+        root.setContentsMargins(28, 20, 28, 20)
+        root.setSpacing(14)
 
         hdr = PageHeader(
             "نمای کلی",
@@ -86,7 +86,7 @@ class OverviewPage(QWidget):
         body.setObjectName("ScrollBody")
         body_lay = QVBoxLayout(body)
         body_lay.setContentsMargins(0, 0, 2, 0)
-        body_lay.setSpacing(12)
+        body_lay.setSpacing(14)
 
         # Actionable Attention Banner (shown only when restart or drift requires action)
         self.attn_frame = QFrame()

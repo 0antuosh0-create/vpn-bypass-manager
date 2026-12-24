@@ -36,8 +36,8 @@ class ClientsPage(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         root = QVBoxLayout(self)
-        root.setContentsMargins(24, 16, 24, 16)
-        root.setSpacing(12)
+        root.setContentsMargins(28, 20, 28, 18)
+        root.setSpacing(14)
 
         hdr = PageHeader(
             "کلاینت‌های VPN",

@@ -396,7 +396,7 @@ class MainWindow(QMainWindow):
         self.topbar.setObjectName("TopBar")
         self.topbar.setFixedHeight(56)
         tb_lay = QHBoxLayout(self.topbar)
-        tb_lay.setContentsMargins(24, 0, 24, 0)
+        tb_lay.setContentsMargins(28, 0, 28, 0)
         tb_lay.setSpacing(8)
 
         self.activity = QProgressBar()

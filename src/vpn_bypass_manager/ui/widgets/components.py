@@ -168,12 +168,12 @@ class MetricTile(QFrame):
             self.hint_lbl.hide()
         lay.addWidget(self.hint_lbl)
 
-        # Inset semantic accent bar (Linear-style top hairline), positioned outside the layout.
+        # Inset hairline hidden — pure Geist/Linear neutral typography hierarchy
         self._accent_bar = QFrame(self)
         self._accent_bar.setObjectName("MetricAccent")
         self._accent_bar.setProperty("level", "")
         self._accent_bar.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self._accent_bar.setFixedHeight(2)
+        self._accent_bar.setFixedHeight(0)
         self._accent_bar.hide()
 
     def resizeEvent(self, event) -> None:  # type: ignore[override]
@@ -196,7 +196,7 @@ class MetricTile(QFrame):
             self._accent_bar.setProperty("level", accent)
             self._accent_bar.style().unpolish(self._accent_bar)
             self._accent_bar.style().polish(self._accent_bar)
-        self._accent_bar.setVisible(bool(accent))
+        self._accent_bar.setVisible(False)
         if hint is not None:
             self.hint_lbl.setText(hint)
             self.hint_lbl.setVisible(bool(hint))

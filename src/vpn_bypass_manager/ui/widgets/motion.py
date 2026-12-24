@@ -187,26 +187,24 @@ class NavItem(QAbstractButton):
         rect = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
 
         if self._active:
-            bg = self._hover_bg.darker(114) if self._pressed else self._hover_bg
+            bg = self._hover_bg.darker(108) if self._pressed else self._hover_bg
             p.setBrush(bg)
             p.setPen(QPen(self._focus_color, 1.0) if self.hasFocus() else Qt.PenStyle.NoPen)
-            p.drawRoundedRect(rect, 4.0, 4.0)
+            p.drawRoundedRect(rect, 6.0, 6.0)
 
-            # Restrained 2px vertical accent rail on the RIGHT edge (RTL start edge)
+            # Quiet 2px accent tick on the RTL start edge
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(self._accent)
-            pill_h = 18.0
+            pill_h = 16.0
             pill_y = (self.height() - pill_h) / 2.0
-            p.drawRect(QRectF(self.width() - 2.5, pill_y, 2.5, pill_h))
+            p.drawRoundedRect(QRectF(self.width() - 2.5, pill_y, 2.0, pill_h), 1.0, 1.0)
         elif self._pressed or self._hover_t > 0.01 or self.hasFocus():
             bg = QColor(self._hover_bg)
-            base_t = max(self._hover_t, 0.85 if self._pressed else (0.45 if self.hasFocus() else 0.0))
-            bg.setAlpha(int(180 * base_t))
-            if self._pressed:
-                bg = bg.darker(110)
+            base_t = max(self._hover_t, 0.75 if self._pressed else (0.4 if self.hasFocus() else 0.0))
+            bg.setAlpha(int(150 * base_t))
             p.setBrush(bg)
             p.setPen(QPen(self._focus_color, 1.0) if self.hasFocus() else Qt.PenStyle.NoPen)
-            p.drawRoundedRect(rect, 4.0, 4.0)
+            p.drawRoundedRect(rect, 6.0, 6.0)
         p.end()
 
 
@@ -220,8 +218,8 @@ class ToggleSwitch(QAbstractButton):
     def __init__(
         self,
         checked: bool = False,
-        on_color: str = "#2DA68E",
-        off_color: str = "#4E586A",
+        on_color: str = "#3B9E7E",
+        off_color: str = "#383D47",
         thumb_color: str = "#F5F7FA",
         parent: QWidget | None = None,
     ) -> None:
@@ -493,10 +491,10 @@ class ToastNotification(QFrame):
 
     def show_message(self, text: str, kind: str = "ok", duration_ms: int = 3200) -> None:
         colors = {
-            "ok": "#2DA68E",
-            "info": "#4D94F0",
-            "warn": "#E0A444",
-            "err": "#DC5F5F",
+            "ok": "#3B9E7E",
+            "info": "#5B8FC9",
+            "warn": "#C99A4E",
+            "err": "#CC6B6B",
         }
         icons = {
             "ok": "check",

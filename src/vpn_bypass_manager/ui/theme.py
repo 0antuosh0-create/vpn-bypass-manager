@@ -45,106 +45,106 @@ def load_vazirmatn_font(app: QApplication) -> str:
 
 _PALETTES = {
     "dark": {
-        "bg": "#0E1015",
-        "sidebar": "#13161D",
-        "topbar": "#13161D",
-        "surface": "#181C24",
-        "surface_alt": "#1F242E",
-        "border": "#262B36",
-        "border_strong": "#373E4E",
-        "border_hover": "#454E61",
-        "hairline": "#232833",
-        "lane": "#12151C",
-        "text": "#F1F5F9",
-        "text_secondary": "#B9C3D1",
-        "muted": "#8A96A8",
-        "accent": "#2DD4BF",
-        "accent_hover": "#5EEAD4",
-        "accent_pressed": "#1FB6A3",
-        "accent_soft": "#122926",
-        "accent_border": "#1F5B54",
-        "accent_text": "#06201C",
-        "vpn": "#38BDF8",
-        "vpn_hover": "#5FCBFA",
-        "vpn_bg": "#112230",
-        "vpn_border": "#214A68",
-        "danger": "#E05D5D",
-        "danger_hover": "#EA7070",
-        "ok_bg": "#102822",
-        "ok_fg": "#5EEAD4",
-        "ok_border": "#1E5248",
-        "warn_bg": "#2B2112",
-        "warn_fg": "#F0BA63",
-        "warn_border": "#59431F",
-        "err_bg": "#2C181C",
-        "err_fg": "#F08A8A",
-        "err_border": "#5B2C34",
-        "info_bg": "#122234",
-        "info_fg": "#7DD3FC",
-        "info_border": "#24496B",
-        "neutral_bg": "#1F2530",
-        "neutral_fg": "#A2AEBF",
-        "neutral_border": "#2E3645",
-        "row_hover": "#212631",
-        "selection": "#15302D",
-        "scrollbar": "#303746",
-        "scrollbar_hover": "#434C60",
-        "focus": "#2DD4BF",
-        "icon_muted": "#8A96A8",
-        "icon_active": "#F1F5F9",
-        "physical": "#7C889C",
-        "inferred": "#E5B45D",
+        "bg": "#0C0D0F",
+        "sidebar": "#101114",
+        "topbar": "#101114",
+        "surface": "#141619",
+        "surface_alt": "#191B1F",
+        "border": "#22252A",
+        "border_strong": "#2E3239",
+        "border_hover": "#3E434D",
+        "hairline": "#1C1E23",
+        "lane": "#0F1013",
+        "text": "#F2F3F5",
+        "text_secondary": "#B4B9C3",
+        "muted": "#7A808C",
+        "accent": "#3B9E7E",
+        "accent_hover": "#4AB392",
+        "accent_pressed": "#2E8267",
+        "accent_soft": "#13201C",
+        "accent_border": "#234237",
+        "accent_text": "#FFFFFF",
+        "vpn": "#5B8FC9",
+        "vpn_hover": "#6DA0D8",
+        "vpn_bg": "#131B24",
+        "vpn_border": "#25364A",
+        "danger": "#CC6B6B",
+        "danger_hover": "#D87C7C",
+        "ok_bg": "#111E1A",
+        "ok_fg": "#5AB394",
+        "ok_border": "#213B32",
+        "warn_bg": "#1F1A12",
+        "warn_fg": "#C99A4E",
+        "warn_border": "#3E321D",
+        "err_bg": "#211516",
+        "err_fg": "#D07676",
+        "err_border": "#422729",
+        "info_bg": "#131A22",
+        "info_fg": "#7EA6D0",
+        "info_border": "#263547",
+        "neutral_bg": "#1A1D22",
+        "neutral_fg": "#959BA6",
+        "neutral_border": "#282C33",
+        "row_hover": "#1A1D22",
+        "selection": "#162420",
+        "scrollbar": "#2B2F36",
+        "scrollbar_hover": "#3D424C",
+        "focus": "#3B9E7E",
+        "icon_muted": "#7A808C",
+        "icon_active": "#F2F3F5",
+        "physical": "#686F7C",
+        "inferred": "#B58D4C",
     },
     "light": {
-        "bg": "#F4F5F7",
-        "sidebar": "#ECEEF2",
+        "bg": "#FAFAFA",
+        "sidebar": "#F4F4F5",
         "topbar": "#FFFFFF",
         "surface": "#FFFFFF",
-        "surface_alt": "#F7F8FA",
-        "border": "#E1E5EC",
-        "border_strong": "#C8CFD9",
-        "border_hover": "#A9B2C0",
-        "hairline": "#E8EBF0",
-        "lane": "#EEF0F4",
-        "text": "#111827",
-        "text_secondary": "#374151",
-        "muted": "#5A6577",
-        "accent": "#0F766E",
-        "accent_hover": "#0D635C",
-        "accent_pressed": "#0B5F58",
-        "accent_soft": "#E6F4F1",
-        "accent_border": "#88C2B9",
+        "surface_alt": "#F5F5F6",
+        "border": "#E5E7EB",
+        "border_strong": "#D1D5DB",
+        "border_hover": "#9CA3AF",
+        "hairline": "#EFEFF1",
+        "lane": "#F3F3F4",
+        "text": "#171717",
+        "text_secondary": "#404040",
+        "muted": "#6B7280",
+        "accent": "#1E7A5F",
+        "accent_hover": "#17634C",
+        "accent_pressed": "#13523F",
+        "accent_soft": "#ECF5F1",
+        "accent_border": "#A8D0C2",
         "accent_text": "#FFFFFF",
-        "vpn": "#0284C7",
-        "vpn_hover": "#0369A1",
-        "vpn_bg": "#E9F4FB",
-        "vpn_border": "#93C8E8",
-        "danger": "#B91C1C",
-        "danger_hover": "#DC2626",
-        "ok_bg": "#E6F4F1",
-        "ok_fg": "#0F6B62",
-        "ok_border": "#99CBC3",
-        "warn_bg": "#FBF3E2",
-        "warn_fg": "#8A5300",
-        "warn_border": "#DFC08A",
-        "err_bg": "#FBEAEA",
-        "err_fg": "#991B1B",
-        "err_border": "#DDB0B0",
-        "info_bg": "#EAF4FB",
-        "info_fg": "#075985",
-        "info_border": "#9BC8E4",
-        "neutral_bg": "#ECEFF4",
-        "neutral_fg": "#475569",
-        "neutral_border": "#D1D7E0",
-        "row_hover": "#F1F3F6",
-        "selection": "#E0F2EF",
-        "scrollbar": "#C5CBD6",
-        "scrollbar_hover": "#A5AEBC",
-        "focus": "#0F766E",
-        "icon_muted": "#5A6577",
-        "icon_active": "#111827",
-        "physical": "#64748B",
-        "inferred": "#B45309",
+        "vpn": "#2F669E",
+        "vpn_hover": "#255482",
+        "vpn_bg": "#F0F5FA",
+        "vpn_border": "#B8CFE6",
+        "danger": "#B44343",
+        "danger_hover": "#993434",
+        "ok_bg": "#EEF6F2",
+        "ok_fg": "#1D6B53",
+        "ok_border": "#BDDACC",
+        "warn_bg": "#FBF6EB",
+        "warn_fg": "#8A5E1A",
+        "warn_border": "#E4D1AA",
+        "err_bg": "#FBF1F1",
+        "err_fg": "#9A3434",
+        "err_border": "#E5C1C1",
+        "info_bg": "#F1F5FA",
+        "info_fg": "#285785",
+        "info_border": "#C2D4E6",
+        "neutral_bg": "#F1F2F4",
+        "neutral_fg": "#525866",
+        "neutral_border": "#E1E4E8",
+        "row_hover": "#F4F5F6",
+        "selection": "#E8F2EE",
+        "scrollbar": "#D4D7DD",
+        "scrollbar_hover": "#B0B6C0",
+        "focus": "#1E7A5F",
+        "icon_muted": "#6B7280",
+        "icon_active": "#171717",
+        "physical": "#7A828F",
+        "inferred": "#9B7128",
     },
 }
 
@@ -206,18 +206,6 @@ def build_stylesheet(theme_name: str, font_family: str = "Vazirmatn UI") -> str:
         background-color: transparent;
         border: none;
     }}
-    QFrame#MetricAccent[level="ok"] {{
-        background-color: {p['ok_fg']};
-        border-radius: 1px;
-    }}
-    QFrame#MetricAccent[level="info"] {{
-        background-color: {p['vpn']};
-        border-radius: 1px;
-    }}
-    QFrame#MetricAccent[level="warn"] {{
-        background-color: {p['warn_fg']};
-        border-radius: 1px;
-    }}
     QFrame#ClientCard {{
         background-color: {p['surface']};
         border: 1px solid {p['border']};
@@ -227,15 +215,13 @@ def build_stylesheet(theme_name: str, font_family: str = "Vazirmatn UI") -> str:
         border-color: {p['border_strong']};
     }}
     QFrame#ClientCard[state="connected"] {{
-        border: 1px solid {p['accent_border']};
-        border-right: 3px solid {p['accent']};
+        border-color: {p['border_strong']};
     }}
     QFrame#ClientCard[state="running"] {{
-        border: 1px solid {p['vpn_border']};
-        border-right: 3px solid {p['vpn']};
+        border-color: {p['border']};
     }}
     QFrame#InspectorDrawer {{
-        background-color: {p['surface_alt']};
+        background-color: {p['surface']};
         border: 1px solid {p['border']};
         border-radius: 8px;
     }}
@@ -276,14 +262,14 @@ def build_stylesheet(theme_name: str, font_family: str = "Vazirmatn UI") -> str:
     }}
     QFrame#ModeCard[selected="direct"] {{
         background-color: {p['surface']};
-        border: 1px solid {p['accent_border']};
-        border-right: 3px solid {p['accent']};
+        border: 1px solid {p['border_strong']};
+        border-right: 2px solid {p['accent']};
         border-radius: 8px;
     }}
     QFrame#ModeCard[selected="vpn"] {{
         background-color: {p['surface']};
-        border: 1px solid {p['vpn_border']};
-        border-right: 3px solid {p['vpn']};
+        border: 1px solid {p['border_strong']};
+        border-right: 2px solid {p['vpn']};
         border-radius: 8px;
     }}
     QFrame#EmptyState {{
@@ -381,18 +367,19 @@ def build_stylesheet(theme_name: str, font_family: str = "Vazirmatn UI") -> str:
         color: {p['text_secondary']};
     }}
     QPushButton {{
-        background-color: {p['surface_alt']};
+        background-color: transparent;
         border: 1px solid {p['border']};
         border-radius: 6px;
         padding: 5px 14px;
-        color: {p['text']};
+        color: {p['text_secondary']};
         font-size: 12px;
         font-weight: 500;
         min-height: 22px;
     }}
     QPushButton:hover {{
-        background-color: {p['row_hover']};
+        background-color: {p['surface_alt']};
         border-color: {p['border_strong']};
+        color: {p['text']};
     }}
     QPushButton:pressed {{
         background-color: {p['neutral_bg']};
@@ -458,27 +445,27 @@ def build_stylesheet(theme_name: str, font_family: str = "Vazirmatn UI") -> str:
     }}
     QPushButton#GhostButton {{
         background-color: transparent;
-        border: 1px solid {p['border']};
+        border: 1px solid transparent;
         border-radius: 6px;
-        color: {p['text_secondary']};
+        color: {p['muted']};
         padding: 4px 10px;
         min-height: 20px;
     }}
     QPushButton#GhostButton:hover {{
         background-color: {p['surface_alt']};
-        border-color: {p['border_hover']};
+        border-color: {p['border']};
         color: {p['text']};
     }}
     QPushButton#GhostButton:pressed {{
         background-color: {p['neutral_bg']};
-        border-color: {p['border_hover']};
+        border-color: {p['border_strong']};
     }}
     QPushButton:focus {{
         border: 1px solid {p['focus']};
     }}
     QLineEdit, QPlainTextEdit, QComboBox {{
-        background-color: {p['bg']};
-        border: 1px solid {p['border_strong']};
+        background-color: {p['surface']};
+        border: 1px solid {p['border']};
         border-radius: 6px;
         padding: 5px 10px;
         color: {p['text']};
@@ -486,7 +473,7 @@ def build_stylesheet(theme_name: str, font_family: str = "Vazirmatn UI") -> str:
         selection-background-color: {p['selection']};
     }}
     QLineEdit:hover, QComboBox:hover {{
-        border-color: {p['border_hover']};
+        border-color: {p['border_strong']};
     }}
     QLineEdit, QComboBox {{
         min-height: 20px;
@@ -632,47 +619,47 @@ def build_stylesheet(theme_name: str, font_family: str = "Vazirmatn UI") -> str:
     QLabel[badge="ok"] {{
         background-color: {p['ok_bg']};
         color: {p['ok_fg']};
-        border: 1px solid {p['ok_border']};
+        border: 1px solid transparent;
         border-radius: 4px;
         padding: 2px 8px;
         font-size: 10.5px;
-        font-weight: 600;
+        font-weight: 500;
     }}
     QLabel[badge="warn"] {{
         background-color: {p['warn_bg']};
         color: {p['warn_fg']};
-        border: 1px solid {p['warn_border']};
+        border: 1px solid transparent;
         border-radius: 4px;
         padding: 2px 8px;
         font-size: 10.5px;
-        font-weight: 600;
+        font-weight: 500;
     }}
     QLabel[badge="err"] {{
         background-color: {p['err_bg']};
         color: {p['err_fg']};
-        border: 1px solid {p['err_border']};
+        border: 1px solid transparent;
         border-radius: 4px;
         padding: 2px 8px;
         font-size: 10.5px;
-        font-weight: 600;
+        font-weight: 500;
     }}
     QLabel[badge="info"] {{
         background-color: {p['info_bg']};
         color: {p['info_fg']};
-        border: 1px solid {p['info_border']};
+        border: 1px solid transparent;
         border-radius: 4px;
         padding: 2px 8px;
         font-size: 10.5px;
-        font-weight: 600;
+        font-weight: 500;
     }}
     QLabel[badge="neutral"] {{
         background-color: {p['neutral_bg']};
         color: {p['neutral_fg']};
-        border: 1px solid {p['neutral_border']};
+        border: 1px solid transparent;
         border-radius: 4px;
         padding: 2px 8px;
         font-size: 10.5px;
-        font-weight: 600;
+        font-weight: 500;
     }}
     QLabel[dot="ok"] {{
         background-color: {p['ok_fg']};

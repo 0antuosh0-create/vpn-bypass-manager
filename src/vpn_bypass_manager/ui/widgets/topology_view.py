@@ -258,7 +258,7 @@ class _TopologyCanvas(QWidget):
         w, h = max(1, self.width()), max(1, self.height())
         pal = self._palette
         lanes_key = tuple((round(r.left()), round(r.width()), t) for r, t in self._col_lanes)
-        key = (w, h, pal["bg"], pal["border"], pal.get("lane", pal["bg"]), lanes_key)
+        key = (w, h, pal["bg"], pal.get("lane", pal["bg"]), pal["muted"], lanes_key)
         if self._bg_cache is not None and self._bg_cache_key == key:
             return self._bg_cache
 
@@ -267,41 +267,19 @@ class _TopologyCanvas(QWidget):
         bp = QPainter(pm)
         bp.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
-        # Subtle column lanes (UniFi / Cloudflare Zero Trust style)
+        # Quiet borderless column lanes (pure whitespace + subtle tonal shift, zero visual noise)
         lane_bg = QColor(pal.get("lane", pal["bg"]))
-        lane_border = QColor(pal["border"])
-        lane_border.setAlpha(95)
+        bp.setPen(Qt.PenStyle.NoPen)
+        bp.setBrush(lane_bg)
         for lane_rect, _title in self._col_lanes:
-            bp.setPen(QPen(lane_border, 1.0))
-            bp.setBrush(lane_bg)
             bp.drawRoundedRect(lane_rect, 8.0, 8.0)
 
-        # Faint dot grid inside canvas
-        bp.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-        dot_c = QColor(pal["border"])
-        dot_c.setAlpha(72)
-        bp.setPen(Qt.PenStyle.NoPen)
-        bp.setBrush(dot_c)
-        for gx in range(12, w, 24):
-            for gy in range(12, h, 24):
-                bp.drawRect(gx, gy, 1, 1)
-
-        # Pill column headers inside top of each lane
-        bp.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        # Plain typographic column headers (no pill borders)
         bp.setFont(self._f_col)
-        pill_bg = QColor(pal["surface"])
-        pill_border = QColor(pal["border"])
-        pill_fg = QColor(pal["muted"])
-        fm = QFontMetrics(self._f_col)
+        bp.setPen(QColor(pal["muted"]))
         for lane_rect, title in self._col_lanes:
-            pw = min(lane_rect.width() - 16.0, float(fm.horizontalAdvance(title) + 18))
-            px = lane_rect.center().x() - pw * 0.5
-            pr = QRectF(px, lane_rect.top() + 7.0, pw, 18.0)
-            bp.setPen(QPen(pill_border, 1.0))
-            bp.setBrush(pill_bg)
-            bp.drawRoundedRect(pr, 9.0, 9.0)
-            bp.setPen(pill_fg)
-            bp.drawText(pr, title, self._opt_center)
+            hdr_rect = QRectF(lane_rect.left() + 8.0, lane_rect.top() + 7.0, lane_rect.width() - 16.0, 18.0)
+            bp.drawText(hdr_rect, title, self._opt_center)
 
         bp.end()
         self._bg_cache = pm
@@ -620,25 +598,25 @@ class _TopologyCanvas(QWidget):
         rel_nodes, rel_edges = self._related_sets(focus_id)
         dim_t = self._dim_factor if focus_id else 0.0
 
-        # ── Cached edges + subtle port anchor dots ──────────────────────────
+        # ── Crisp minimalist edges + tiny port dots ─────────────────────────
         bg_col = QColor(pal["bg"])
         for ce in self._cached_edges:
             e = ce.edge
             is_rel = (e.source_id, e.target_id) in rel_edges
             alpha = 1.0
             if focus_id and not is_rel:
-                alpha = 1.0 - 0.76 * dim_t
+                alpha = 1.0 - 0.72 * dim_t
             elif not e.active:
-                alpha = 0.42
+                alpha = 0.38
 
             col = self._edge_color(e)
-            col.setAlphaF(max(0.14, min(1.0, alpha * (0.98 if is_rel else 0.80))))
-            width = 2.2 if is_rel else (1.6 if (e.active and e.role == "vpn") else (1.35 if e.active else 1.0))
+            col.setAlphaF(max(0.16, min(1.0, alpha * (0.95 if is_rel else 0.72))))
+            width = 1.75 if is_rel else (1.3 if e.active else 1.0)
             pen = QPen(col, width)
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
             if e.confidence == "inferred":
-                pen.setDashPattern([5.0, 4.0])
+                pen.setDashPattern([4.0, 4.0])
             elif e.confidence == "unknown":
                 pen.setDashPattern([2.0, 4.0])
 
@@ -646,13 +624,13 @@ class _TopologyCanvas(QWidget):
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawPath(ce.path)
 
-            # Dedicated port anchor circles on source & target card edges
-            p.setPen(QPen(bg_col, 1.2))
+            # Minimal 2px port anchors
+            p.setPen(QPen(bg_col, 1.0))
             p.setBrush(col)
-            p.drawEllipse(ce.src_pt, 2.7 if is_rel else 2.2, 2.7 if is_rel else 2.2)
-            p.drawEllipse(ce.dst_pt, 3.0 if is_rel else 2.4, 3.0 if is_rel else 2.4)
+            p.drawEllipse(ce.src_pt, 2.2 if is_rel else 1.9, 2.2 if is_rel else 1.9)
+            p.drawEllipse(ce.dst_pt, 2.4 if is_rel else 2.0, 2.4 if is_rel else 2.0)
 
-        # ── Strict 3-row node cards (zero text overlap guaranteed) ──────────
+        # ── Calm flat 3-row node cards (zero gradients, zero glows) ─────────
         for n in self._visible_nodes:
             rect = self._node_rects.get(n.id)
             txt = self._cached_text.get(n.id)
@@ -665,9 +643,9 @@ class _TopologyCanvas(QWidget):
             is_sec = n.kind in _SECONDARY_NODE_KINDS
             alpha = 1.0
             if focus_id and not is_rel:
-                alpha = max(0.28, 1.0 - 0.65 * dim_t)
+                alpha = max(0.32, 1.0 - 0.60 * dim_t)
             elif is_sec and not (is_sel or is_hov):
-                alpha = 0.88
+                alpha = 0.85
 
             def _ac(val: str | QColor, a: float = alpha) -> QColor:
                 c = QColor(val) if isinstance(val, str) else QColor(val)
@@ -675,53 +653,45 @@ class _TopologyCanvas(QWidget):
                 return c
 
             st_color = self._status_color(n.status)
-            card_bg = pal["surface_alt"] if (is_hov or is_sel) else (pal["surface_alt"] if is_sec else pal["surface"])
+            card_bg = pal["surface_alt"] if (is_hov or is_sel) else pal["surface"]
             if is_sel:
-                border_col = _ac(pal["accent"], 0.95)
-                bw = 1.6
+                border_col = _ac(pal["accent"], 0.90)
+                bw = 1.3
             elif is_hov:
                 border_col = _ac(pal["border_strong"], 0.95)
-                bw = 1.2
-            elif n.status == "connected" and not is_sec:
-                border_col = _ac(pal["accent_border"], 0.85 * alpha)
-                bw = 1.1
+                bw = 1.0
             else:
                 border_col = _ac(pal["border"], alpha)
                 bw = 1.0
 
             p.setPen(QPen(border_col, bw))
             p.setBrush(_ac(card_bg))
-            p.drawRoundedRect(rect, 8.0, 8.0)
+            p.drawRoundedRect(rect, 7.0, 7.0)
 
-            # Subtle RTL right semantic bar on active primary cards
-            if not is_sec and n.status in ("connected", "active", "warning"):
+            # Minimal 2px RTL selection tick on selected card only (zero clutter on idle cards)
+            if is_sel:
                 p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(_ac(st_color))
-                p.drawRoundedRect(QRectF(rect.right() - 3.0, rect.top() + 10.0, 2.5, rect.height() - 20.0), 1.0, 1.0)
+                p.setBrush(_ac(pal["accent"]))
+                p.drawRoundedRect(QRectF(rect.right() - 2.5, rect.top() + 12.0, 2.0, rect.height() - 24.0), 1.0, 1.0)
 
-            # Row 1 (top + 8, h = 20): Icon + Title + Status Dot
-            ic_box = QRectF(rect.right() - 30.0, rect.top() + 8.0, 20.0, 20.0)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(_ac(pal["neutral_bg"]))
-            p.drawRoundedRect(ic_box, 5.0, 5.0)
-            ic_pm = self._get_icon_pm(
-                n.icon, st_color.name() if n.status != "unknown" else pal["icon_muted"], 13
-            )
+            # Row 1 (top + 9, h = 19): Bare crisp icon + Title + tiny status dot
+            ic_color = st_color.name() if (is_sel or n.status in ("connected", "warning")) else pal["icon_muted"]
+            ic_pm = self._get_icon_pm(n.icon, ic_color, 14)
             if alpha < 0.99:
                 p.setOpacity(alpha)
-                p.drawPixmap(int(ic_box.left() + 3.5), int(ic_box.top() + 3.5), ic_pm)
+                p.drawPixmap(int(rect.right() - 26.0), int(rect.top() + 11.0), ic_pm)
                 p.setOpacity(1.0)
             else:
-                p.drawPixmap(int(ic_box.left() + 3.5), int(ic_box.top() + 3.5), ic_pm)
+                p.drawPixmap(int(rect.right() - 26.0), int(rect.top() + 11.0), ic_pm)
 
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(_ac(st_color))
-            p.drawEllipse(QPointF(rect.left() + 11.0, rect.top() + 18.0), 3.0, 3.0)
+            p.drawEllipse(QPointF(rect.left() + 12.0, rect.top() + 18.0), 2.5, 2.5)
 
             p.setFont(self._f_title)
             p.setPen(_ac(pal["text"]))
             p.drawText(
-                QRectF(rect.left() + 19.0, rect.top() + 8.0, rect.width() - 54.0, 20.0),
+                QRectF(rect.left() + 20.0, rect.top() + 8.0, rect.width() - 52.0, 20.0),
                 txt.title,
                 self._opt_ltr_r if txt.is_ascii_title else self._opt_rtl_r,
             )
@@ -813,7 +783,7 @@ class NetworkTopologyView(QFrame):
         hdr.addWidget(self._pill_inf)
         hdr.addStretch(1)
 
-        legend = make_rtl_label("─── تأییدشده   •   ╌╌╌ استنباط‌شده   •   ··· نامشخص", "Muted")
+        legend = make_rtl_label("پیوسته: تأییدشده  •  خط‌چین: استنباط‌شده", "Muted")
         legend.setToolTip(
             "کلیک: انتخاب گره و نمایش جزئیات\n"
             "کلیدهای جهت‌دار: جابه‌جایی انتخاب بین گره‌ها\n"

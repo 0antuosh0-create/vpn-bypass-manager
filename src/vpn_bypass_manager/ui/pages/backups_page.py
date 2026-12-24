@@ -43,8 +43,8 @@ class BackupsPage(QWidget):
         self.backup_manager = backup_manager
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(24, 16, 24, 16)
-        root.setSpacing(12)
+        root.setContentsMargins(28, 20, 28, 18)
+        root.setSpacing(14)
 
         hdr = PageHeader(
             "پشتیبان و بازیابی",

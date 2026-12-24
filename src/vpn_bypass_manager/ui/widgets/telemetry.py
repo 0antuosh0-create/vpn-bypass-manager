@@ -328,10 +328,10 @@ class _TrafficCanvas(QWidget):
         self.setMinimumHeight(98)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._samples: list[TrafficSample] = []
-        self._vpn_color = QColor("#4C87C8")
-        self._phys_color = QColor("#8C96A6")
-        self._grid_color = QColor("#2A303C")
-        self._muted_color = QColor("#838D9E")
+        self._vpn_color = QColor("#5B8FC9")
+        self._phys_color = QColor("#686F7C")
+        self._grid_color = QColor("#22252A")
+        self._muted_color = QColor("#7A808C")
 
     def apply_palette(self, p: dict[str, str]) -> None:
         self._vpn_color = QColor(p["vpn"])

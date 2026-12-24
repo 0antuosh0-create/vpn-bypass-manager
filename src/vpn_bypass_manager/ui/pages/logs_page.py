@@ -52,8 +52,8 @@ class LogsPage(QWidget):
         self._raw_log_lines: deque[str] = deque(maxlen=300)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(24, 16, 24, 16)
-        root.setSpacing(12)
+        root.setContentsMargins(28, 20, 28, 18)
+        root.setSpacing(14)
 
         hdr = PageHeader(
             "گزارش و عیب‌یابی",
