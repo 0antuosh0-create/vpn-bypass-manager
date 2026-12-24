@@ -16,7 +16,9 @@ from vpn_bypass_manager.core.sync_engine import SyncEngine
 
 
 def test_backup_manager_captures_uncheckpointed_sqlite_wal_rows(tmp_path: Path) -> None:
-    db_path = tmp_path / "guiNDB.db"
+    special_dir = tmp_path / "v2ray #1, 100%"
+    special_dir.mkdir()
+    db_path = special_dir / "guiNDB.db"
     conn = sqlite3.connect(str(db_path))
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("CREATE TABLE RoutingItem (Id TEXT PRIMARY KEY, Remarks TEXT)")

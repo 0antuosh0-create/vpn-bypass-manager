@@ -68,7 +68,7 @@ def _copy_sqlite_consistent(src: Path, dst: Path) -> None:
     src_conn: sqlite3.Connection | None = None
     dst_conn: sqlite3.Connection | None = None
     try:
-        src_uri = f"file:{src.resolve().as_posix()}?mode=ro"
+        src_uri = f"{src.resolve().as_uri()}?mode=ro"
         src_conn = sqlite3.connect(src_uri, uri=True, timeout=5.0)
         dst_conn = sqlite3.connect(str(dst), timeout=5.0)
         src_conn.backup(dst_conn)
