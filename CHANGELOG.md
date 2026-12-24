@@ -2,6 +2,23 @@
 
 All notable changes to **VPN Bypass Manager** are documented in this file.
 
+## [1.0.1] — 2026-12-24
+
+### Changed
+- **Calm Minimalist UI Redesign (`ui/theme.py`, `ui/widgets/`, `ui/pages/`):** Quiet monochrome neutral Dark and Light palettes inspired by Geist, Linear, Tailscale, and Mullvad, with a single restrained sage-emerald accent, flat 1px hairlines, crisp bare Fluent icons, and zero ambient glows, gradients, or decorative animations.
+- **Interactive Network Topology & Zero-Shift Inspector (`ui/widgets/topology_view.py`):** Fixed 3-row zero-overlap node cards, clean orthogonal/cubic port-anchored edge routing, hover/selection path highlighting, arrow-key navigation, `Esc`/`R` shortcuts, contextual quick-actions (copy value, filter logs, jump to rules/clients), and a locked `264×408` scrollable Inspector with a pinned footer (`0 px` layout shift across all selections).
+- **Cohesive Layout & Window Geometry:** Widened default window to `1360×800` (clamped to available screen geometry) so the topology canvas displays cleanly without truncation.
+
+### Fixed
+- **Qt6 RTL Mirroring (`ui/widgets/components.py`, all pages & dialogs):** Enforced `Qt.AlignAbsolute` (`ABS_RIGHT` / `ABS_LEFT`) so `QStyle.visualAlignment()` never mirrors Persian text, labels, or table headers to the visual left under `Qt.RightToLeft`.
+- **Windows Subprocess UTF-8 Safety (`adapters/base.py`, `adapters/v2rayn.py`, `core/verifier.py`):** Added explicit `encoding="utf-8", errors="replace"` to all `subprocess.run(..., text=True)` calls (`tasklist`, `sc query`, PowerShell `.lnk`/socket/DNS queries, and `xray.exe run -test`) plus null-safe `stdout`/`stderr` handling.
+- **Log Viewer Memory & I/O (`ui/pages/logs_page.py`):** Bounded in-memory buffers with `deque(maxlen=300)` and 64 KB log tailing.
+- **Sustained Memory Stability (`ui/widgets/topology_view.py`):** Reused a fixed 8-row Inspector widget pool instead of rebuilding rows on each selection, eliminating RSS churn under repeated interaction.
+
+### Added
+- **Soak & Regression Suite (`tests/test_ux_soak_stress.py`):** Automated checks covering repeated page switching, timer ticks, RSS flatness, thread counts, and zero-shift Topology Inspector geometry.
+- **Bilingual Flagship Documentation (`README.md`, `README.fa.md`):** Updated English and idiomatic RTL Persian guides with optimized Dark/Light screenshots.
+
 ## [1.0.0] — 2026-12-23
 
 ### Added
