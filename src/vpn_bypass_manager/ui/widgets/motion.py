@@ -25,6 +25,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from vpn_bypass_manager.ui.widgets.icons import make_nav_icon
+
 
 class NavItem(QAbstractButton):
     """Native RTL sidebar navigation button with explicit layout (icon start, text beside, stretch end).
@@ -44,6 +46,7 @@ class NavItem(QAbstractButton):
 
         self._active = False
         self._hovered = False
+        self._pressed = False
         self._hover_t = 0.0
 
         # Theme colors updated via apply_palette()
@@ -167,13 +170,25 @@ class NavItem(QAbstractButton):
         self._hover_anim.start()
         super().leaveEvent(event)
 
+    def mousePressEvent(self, event) -> None:  # type: ignore[override]
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._pressed = True
+            self.update()
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # type: ignore[override]
+        self._pressed = False
+        self.update()
+        super().mouseReleaseEvent(event)
+
     def paintEvent(self, _event) -> None:  # type: ignore[override]
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         rect = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
 
         if self._active:
-            p.setBrush(self._hover_bg)
+            bg = self._hover_bg.darker(114) if self._pressed else self._hover_bg
+            p.setBrush(bg)
             p.setPen(QPen(self._focus_color, 1.0) if self.hasFocus() else Qt.PenStyle.NoPen)
             p.drawRoundedRect(rect, 4.0, 4.0)
 
@@ -183,9 +198,12 @@ class NavItem(QAbstractButton):
             pill_h = 18.0
             pill_y = (self.height() - pill_h) / 2.0
             p.drawRect(QRectF(self.width() - 2.5, pill_y, 2.5, pill_h))
-        elif self._hover_t > 0.01 or self.hasFocus():
+        elif self._pressed or self._hover_t > 0.01 or self.hasFocus():
             bg = QColor(self._hover_bg)
-            bg.setAlpha(int(180 * max(self._hover_t, 0.45 if self.hasFocus() else 0.0)))
+            base_t = max(self._hover_t, 0.85 if self._pressed else (0.45 if self.hasFocus() else 0.0))
+            bg.setAlpha(int(180 * base_t))
+            if self._pressed:
+                bg = bg.darker(110)
             p.setBrush(bg)
             p.setPen(QPen(self._focus_color, 1.0) if self.hasFocus() else Qt.PenStyle.NoPen)
             p.drawRoundedRect(rect, 4.0, 4.0)
@@ -193,13 +211,17 @@ class NavItem(QAbstractButton):
 
 
 class ToggleSwitch(QAbstractButton):
-    """Snappy animated pill switch replacing square checkboxes for boolean ON/OFF settings."""
+    """Snappy animated pill switch replacing square checkboxes for boolean ON/OFF settings.
+
+    Fluent 2 micro-interaction: the thumb gently stretches toward its travel direction
+    while pressed (bounded 90ms animation, zero idle overhead).
+    """
 
     def __init__(
         self,
         checked: bool = False,
         on_color: str = "#2DA68E",
-        off_color: str = "#313B4B",
+        off_color: str = "#4E586A",
         thumb_color: str = "#F5F7FA",
         parent: QWidget | None = None,
     ) -> None:
@@ -209,12 +231,20 @@ class ToggleSwitch(QAbstractButton):
         self._thumb_color = QColor(thumb_color)
         self._pos = 1.0 if checked else 0.0
         self._hovered = False
+        self._pressed = False
+        self._press_t = 0.0
 
         # Fluent 2 decelerate toggle feel (120ms OutQuart)
         self._anim = QVariantAnimation(self)
         self._anim.setDuration(120)
         self._anim.setEasingCurve(QEasingCurve.Type.OutQuart)
         self._anim.valueChanged.connect(self._on_anim_val)
+
+        # Press-stretch micro-interaction (90ms OutCubic, reused animation object)
+        self._press_anim = QVariantAnimation(self)
+        self._press_anim.setDuration(90)
+        self._press_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._press_anim.valueChanged.connect(self._on_press_val)
 
         self.setCheckable(True)
         self.setChecked(checked)
@@ -233,6 +263,10 @@ class ToggleSwitch(QAbstractButton):
 
     def _on_anim_val(self, val: object) -> None:
         self._pos = float(val)
+        self.update()
+
+    def _on_press_val(self, val: object) -> None:
+        self._press_t = float(val)
         self.update()
 
     def _on_toggled(self, checked: bool) -> None:
@@ -264,6 +298,30 @@ class ToggleSwitch(QAbstractButton):
         self.update()
         super().leaveEvent(event)
 
+    def mousePressEvent(self, event) -> None:  # type: ignore[override]
+        if self.isEnabled() and event.button() == Qt.MouseButton.LeftButton:
+            self._pressed = True
+            if self.isVisible():
+                self._press_anim.stop()
+                self._press_anim.setStartValue(self._press_t)
+                self._press_anim.setEndValue(1.0)
+                self._press_anim.start()
+            else:
+                self._press_t = 1.0
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # type: ignore[override]
+        super().mouseReleaseEvent(event)
+        self._pressed = False
+        if self.isVisible():
+            self._press_anim.stop()
+            self._press_anim.setStartValue(self._press_t)
+            self._press_anim.setEndValue(0.0)
+            self._press_anim.start()
+        else:
+            self._press_t = 0.0
+            self.update()
+
     def _blend_color(self, a: QColor, b: QColor, t: float) -> QColor:
         return QColor(
             int(a.red() + (b.red() - a.red()) * t),
@@ -286,19 +344,28 @@ class ToggleSwitch(QAbstractButton):
         elif self._hovered and self.isEnabled():
             p.setPen(QPen(track.lighter(120), 1.0))
         else:
-            p.setPen(Qt.PenStyle.NoPen)
+            # Crisp 1px ring keeps the off-track readable on light surfaces too.
+            ring = track.darker(128)
+            if not self.isEnabled():
+                ring.setAlpha(110)
+            p.setPen(QPen(ring, 1.0))
         p.drawRoundedRect(QRectF(1.0, 1.0, w - 2.0, h - 2.0), (h - 2.0) / 2.0, (h - 2.0) / 2.0)
 
         pad = 3.2
         d = h - pad * 2.0
         travel = w - pad * 2.0 - d
+        stretch = 5.0 * self._press_t
+        thumb_w = d + stretch
         x = pad + travel * self._pos
+        if self._pos >= 0.5:
+            x -= stretch
+        x = max(pad, x)
         p.setPen(Qt.PenStyle.NoPen)
         thumb = QColor(self._thumb_color)
         if not self.isEnabled():
             thumb.setAlpha(180)
         p.setBrush(thumb)
-        p.drawEllipse(QRectF(x, pad, d, d))
+        p.drawRoundedRect(QRectF(x, pad, thumb_w, d), d / 2.0, d / 2.0)
         p.end()
 
 
@@ -376,6 +443,13 @@ class ToastNotification(QFrame):
         self._accent_bar.setMinimumHeight(20)
         lay.addWidget(self._accent_bar)
 
+        self._icon_lbl = QLabel()
+        self._icon_lbl.setFixedSize(16, 16)
+        self._icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._icon_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._icon_lbl.setStyleSheet("background: transparent;")
+        lay.addWidget(self._icon_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
+
         self._msg = QLabel("")
         self._msg.setWordWrap(True)
         self._msg.setObjectName("ToastText")
@@ -424,8 +498,17 @@ class ToastNotification(QFrame):
             "warn": "#E0A444",
             "err": "#DC5F5F",
         }
+        icons = {
+            "ok": "check",
+            "info": "shield",
+            "warn": "alert",
+            "err": "alert",
+        }
         accent = colors.get(kind, colors["info"])
         self._accent_bar.setStyleSheet(f"background-color: {accent}; border-radius: 2px;")
+        self._icon_lbl.setPixmap(
+            make_nav_icon(icons.get(kind, "shield"), accent, 16, filled=False).pixmap(16, 16)
+        )
         self._msg.setText(text)
         self.adjustSize()
         self.reposition()

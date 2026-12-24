@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 from vpn_bypass_manager.core.models import ClientStatus
 from vpn_bypass_manager.ui import fa_num
 from vpn_bypass_manager.ui.widgets.components import (
+    EmptyState,
     PageHeader,
     make_badge,
     make_divider,
@@ -72,6 +73,16 @@ class ClientsPage(QWidget):
             self.container.setUpdatesEnabled(True)
 
     def _populate_cards(self, statuses: list[ClientStatus]) -> None:
+        if not statuses:
+            self.cards_lay.addWidget(
+                EmptyState(
+                    "کلاینت VPN شناسایی نشد",
+                    "مسیر نصب Arman VPN یا v2rayN را در تنظیمات بررسی کنید، سپس «بروزرسانی وضعیت» را بزنید.",
+                    icon="clients",
+                )
+            )
+            self.cards_lay.addStretch()
+            return
         # Sort: supported installed first, then other installed, then not installed
         ordered = sorted(
             statuses,
@@ -83,7 +94,11 @@ class ClientsPage(QWidget):
 
         for s in ordered:
             card = QFrame()
-            card.setObjectName("Panel")
+            card.setObjectName("ClientCard")
+            card.setProperty(
+                "state",
+                "connected" if s.connected else ("running" if s.running else "off"),
+            )
             lay = QVBoxLayout(card)
             lay.setContentsMargins(16, 13, 16, 13)
             lay.setSpacing(8)
@@ -96,24 +111,60 @@ class ClientsPage(QWidget):
             top.addWidget(name)
 
             if not s.installed:
-                top.addWidget(make_badge("نصب‌نشده", "neutral"))
+                top.addWidget(
+                    make_badge(
+                        "نصب‌نشده",
+                        "neutral",
+                        tooltip="فایل‌های این کلاینت در مسیرهای شناخته‌شده یا مسیر تنظیم‌شده پیدا نشد.",
+                    )
+                )
             else:
                 if s.connected:
                     top.addWidget(make_badge(f"متصل ({s.active_mode or 'TUN'})", "ok"))
                 elif s.running:
-                    top.addWidget(make_badge("در حال اجرا", "info"))
+                    top.addWidget(
+                        make_badge(
+                            "در حال اجرا",
+                            "info",
+                            tooltip="فرآیند کلاینت باز است اما تونل فعال گزارش نشده است.",
+                        )
+                    )
                 else:
                     top.addWidget(make_badge("متوقف", "neutral"))
 
                 if s.supports_domain_bypass:
                     if s.restart_required:
-                        top.addWidget(make_badge("نیاز به راه‌اندازی مجدد", "warn"))
+                        top.addWidget(
+                            make_badge(
+                                "نیاز به راه‌اندازی مجدد",
+                                "warn",
+                                tooltip="قوانین در فایل ذخیره شده‌اند؛ برای اعمال زنده، راه‌اندازی مجدد کلاینت لازم است.",
+                            )
+                        )
                     elif s.in_sync and s.download_in_sync:
-                        top.addWidget(make_badge("همگام", "ok"))
+                        top.addWidget(
+                            make_badge(
+                                "همگام",
+                                "ok",
+                                tooltip="فایل پیکربندی کلاینت دقیقاً با فهرست قوانین و برنامه‌های دانلود این برنامه مطابقت دارد.",
+                            )
+                        )
                     else:
-                        top.addWidget(make_badge("ناهمگام", "warn"))
+                        top.addWidget(
+                            make_badge(
+                                "ناهمگام",
+                                "warn",
+                                tooltip="بین فهرست قوانین این برنامه و فایل پیکربندی کلاینت مغایرت وجود دارد؛ «همگام‌سازی» را بزنید.",
+                            )
+                        )
                     if s.elevated:
-                        top.addWidget(make_badge("Administrator", "info"))
+                        top.addWidget(
+                            make_badge(
+                                "Administrator",
+                                "info",
+                                tooltip="کلاینت با دسترسی مدیر اجرا شده است؛ راه‌اندازی مجدد از طریق UAC انجام می‌شود.",
+                            )
+                        )
                 else:
                     top.addWidget(make_badge("فقط شناسایی", "neutral"))
 
@@ -122,12 +173,14 @@ class ClientsPage(QWidget):
             if s.installed and s.supports_domain_bypass:
                 btn_sync = QPushButton("همگام‌سازی")
                 btn_sync.setObjectName("PrimaryButton")
+                btn_sync.setToolTip("ذخیره قوانین دامنه و مسیریابی دانلود در پیکربندی این کلاینت (با پشتیبان خودکار)")
                 btn_sync.clicked.connect(lambda _c=False, cid=s.client_id: self.sync_client_requested.emit(cid))
                 top.addWidget(btn_sync)
 
                 if s.running or s.restart_required:
                     rst_txt = "راه‌اندازی مجدد (UAC)" if s.elevated else "راه‌اندازی مجدد"
                     btn_rst = QPushButton(rst_txt)
+                    btn_rst.setToolTip("ممکن است اتصال‌های فعال برای چند لحظه قطع شوند؛ پس از اجرا، وضعیت هسته بررسی می‌شود.")
                     btn_rst.clicked.connect(lambda _c=False, cid=s.client_id: self.restart_client_requested.emit(cid))
                     top.addWidget(btn_rst)
 
@@ -136,7 +189,23 @@ class ClientsPage(QWidget):
             if s.installed:
                 lay.addWidget(make_divider())
                 meta_row = QHBoxLayout()
-                meta_row.setSpacing(14)
+                meta_row.setSpacing(10)
+                if s.supports_domain_bypass:
+                    meta_row.addWidget(
+                        make_badge(
+                            "استثنای دامنه",
+                            "info",
+                            tooltip="این کلاینت می‌تواند دامنه‌های فهرست‌شده را بدون عبور از تونل VPN باز کند.",
+                        )
+                    )
+                if s.supports_process_bypass:
+                    meta_row.addWidget(
+                        make_badge(
+                            "مسیریابی فرآیند",
+                            "info",
+                            tooltip="در حالت TUN، ترافیک TCP/UDP برنامه‌های دانلود مشخص‌شده مستقیم مسیریابی می‌شود.",
+                        )
+                    )
                 if s.active_mode:
                     meta_row.addWidget(make_rtl_label(f"حالت: \u2066{s.active_mode}\u2069"))
                 if s.active_profile_name:

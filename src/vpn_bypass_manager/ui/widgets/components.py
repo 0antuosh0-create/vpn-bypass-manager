@@ -13,6 +13,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from vpn_bypass_manager.ui.widgets.icons import make_nav_icon
+
 
 ABS_RIGHT = (
     Qt.AlignmentFlag.AlignRight
@@ -129,7 +131,11 @@ class PageHeader(QWidget):
 
 
 class MetricTile(QFrame):
-    """Refined compact KPI tile with subtle top label, crisp value, and optional semantic accent."""
+    """Refined compact KPI tile: top label, crisp value, and a real inset semantic accent bar.
+
+    Zero Layout Shift: the status dot is always visible (neutral when idle) and the
+    accent bar is an absolutely-positioned child, so value/level changes never move text.
+    """
 
     def __init__(
         self,
@@ -149,7 +155,6 @@ class MetricTile(QFrame):
         top = QHBoxLayout()
         top.setSpacing(6)
         self.dot = make_status_dot("neutral", 7)
-        self.dot.hide()
         self.lbl = make_rtl_label(label, "MetricLabel")
         top.addWidget(self.dot, 0, Qt.AlignmentFlag.AlignVCenter)
         top.addWidget(self.lbl, 1)
@@ -163,53 +168,78 @@ class MetricTile(QFrame):
             self.hint_lbl.hide()
         lay.addWidget(self.hint_lbl)
 
+        # Inset semantic accent bar (Linear-style top hairline), positioned outside the layout.
+        self._accent_bar = QFrame(self)
+        self._accent_bar.setObjectName("MetricAccent")
+        self._accent_bar.setProperty("level", "")
+        self._accent_bar.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._accent_bar.setFixedHeight(2)
+        self._accent_bar.hide()
+
+    def resizeEvent(self, event) -> None:  # type: ignore[override]
+        super().resizeEvent(event)
+        self._accent_bar.setGeometry(12, 1, max(0, self.width() - 24), 2)
+
     def set_value(self, value: str, level: str = "", hint: str | None = None) -> None:
         self.val.setText(value)
-        if level:
-            if self.dot.property("dot") != level:
-                self.dot.setProperty("dot", level)
-                self.dot.style().unpolish(self.dot)
-                self.dot.style().polish(self.dot)
-            self.dot.show()
-            accent = level if level in ("ok", "info", "warn") else ""
-            if self.property("accent") != accent:
-                self.setProperty("accent", accent)
-                self.style().unpolish(self)
-                self.style().polish(self)
-        else:
-            self.dot.hide()
+        dot_lvl = level if level in ("ok", "info", "warn", "err") else "neutral"
+        if self.dot.property("dot") != dot_lvl:
+            self.dot.setProperty("dot", dot_lvl)
+            self.dot.style().unpolish(self.dot)
+            self.dot.style().polish(self.dot)
+        accent = level if level in ("ok", "info", "warn") else ""
+        if self.property("accent") != accent:
+            self.setProperty("accent", accent)
+            self.style().unpolish(self)
+            self.style().polish(self)
+        if self._accent_bar.property("level") != accent:
+            self._accent_bar.setProperty("level", accent)
+            self._accent_bar.style().unpolish(self._accent_bar)
+            self._accent_bar.style().polish(self._accent_bar)
+        self._accent_bar.setVisible(bool(accent))
         if hint is not None:
             self.hint_lbl.setText(hint)
             self.hint_lbl.setVisible(bool(hint))
 
 
 class EmptyState(QFrame):
-    """Helpful clean empty state for tables/lists with no rows."""
+    """Helpful clean empty state for tables/lists with no rows (calm Fluent icon + copy)."""
 
     def __init__(
         self,
         title: str,
         description: str,
         parent: QWidget | None = None,
+        icon: str = "search",
     ) -> None:
         super().__init__(parent)
         self.setObjectName("EmptyState")
         self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 28, 24, 28)
+        lay.setContentsMargins(24, 22, 24, 24)
         lay.setSpacing(6)
         lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        t = QLabel(title)
-        t.setObjectName("SectionTitle")
-        t.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        d = QLabel(description)
-        d.setObjectName("Muted")
-        d.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        d.setWordWrap(True)
+        icon_lbl = QLabel()
+        icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        icon_lbl.setPixmap(make_nav_icon(icon, "#7C889C", 22, filled=False).pixmap(22, 22))
+        lay.addWidget(icon_lbl)
 
-        lay.addWidget(t)
-        lay.addWidget(d)
+        self._title_lbl = QLabel(title)
+        self._title_lbl.setObjectName("SectionTitle")
+        self._title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._desc_lbl = QLabel(description)
+        self._desc_lbl.setObjectName("Muted")
+        self._desc_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._desc_lbl.setWordWrap(True)
+
+        lay.addWidget(self._title_lbl)
+        lay.addWidget(self._desc_lbl)
+
+    def set_text(self, title: str, description: str) -> None:
+        """Update empty-state copy in place (e.g. 'no rules yet' vs 'filtered out')."""
+        self._title_lbl.setText(title)
+        self._desc_lbl.setText(description)
 
 
 def make_divider() -> QFrame:

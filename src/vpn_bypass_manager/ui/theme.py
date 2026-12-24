@@ -52,6 +52,7 @@ _PALETTES = {
         "surface_alt": "#1F242E",
         "border": "#262B36",
         "border_strong": "#373E4E",
+        "border_hover": "#454E61",
         "hairline": "#232833",
         "lane": "#12151C",
         "text": "#F1F5F9",
@@ -59,10 +60,12 @@ _PALETTES = {
         "muted": "#8A96A8",
         "accent": "#2DD4BF",
         "accent_hover": "#5EEAD4",
+        "accent_pressed": "#1FB6A3",
         "accent_soft": "#122926",
         "accent_border": "#1F5B54",
         "accent_text": "#06201C",
         "vpn": "#38BDF8",
+        "vpn_hover": "#5FCBFA",
         "vpn_bg": "#112230",
         "vpn_border": "#214A68",
         "danger": "#E05D5D",
@@ -100,6 +103,7 @@ _PALETTES = {
         "surface_alt": "#F7F8FA",
         "border": "#E1E5EC",
         "border_strong": "#C8CFD9",
+        "border_hover": "#A9B2C0",
         "hairline": "#E8EBF0",
         "lane": "#EEF0F4",
         "text": "#111827",
@@ -107,10 +111,12 @@ _PALETTES = {
         "muted": "#5A6577",
         "accent": "#0F766E",
         "accent_hover": "#0D635C",
+        "accent_pressed": "#0B5F58",
         "accent_soft": "#E6F4F1",
         "accent_border": "#88C2B9",
         "accent_text": "#FFFFFF",
         "vpn": "#0284C7",
+        "vpn_hover": "#0369A1",
         "vpn_bg": "#E9F4FB",
         "vpn_border": "#93C8E8",
         "danger": "#B91C1C",
@@ -195,6 +201,38 @@ def build_stylesheet(theme_name: str, font_family: str = "Vazirmatn UI") -> str:
     }}
     QFrame#MetricTile:hover {{
         border-color: {p['border_strong']};
+    }}
+    QFrame#MetricAccent {{
+        background-color: transparent;
+        border: none;
+    }}
+    QFrame#MetricAccent[level="ok"] {{
+        background-color: {p['ok_fg']};
+        border-radius: 1px;
+    }}
+    QFrame#MetricAccent[level="info"] {{
+        background-color: {p['vpn']};
+        border-radius: 1px;
+    }}
+    QFrame#MetricAccent[level="warn"] {{
+        background-color: {p['warn_fg']};
+        border-radius: 1px;
+    }}
+    QFrame#ClientCard {{
+        background-color: {p['surface']};
+        border: 1px solid {p['border']};
+        border-radius: 8px;
+    }}
+    QFrame#ClientCard:hover {{
+        border-color: {p['border_strong']};
+    }}
+    QFrame#ClientCard[state="connected"] {{
+        border: 1px solid {p['accent_border']};
+        border-right: 3px solid {p['accent']};
+    }}
+    QFrame#ClientCard[state="running"] {{
+        border: 1px solid {p['vpn_border']};
+        border-right: 3px solid {p['vpn']};
     }}
     QFrame#InspectorDrawer {{
         background-color: {p['surface_alt']};
@@ -358,6 +396,7 @@ def build_stylesheet(theme_name: str, font_family: str = "Vazirmatn UI") -> str:
     }}
     QPushButton:pressed {{
         background-color: {p['neutral_bg']};
+        border-color: {p['border_hover']};
     }}
     QPushButton:disabled {{
         color: {p['muted']};
@@ -380,6 +419,10 @@ def build_stylesheet(theme_name: str, font_family: str = "Vazirmatn UI") -> str:
         background-color: {p['accent_hover']};
         border-color: {p['accent_hover']};
     }}
+    QPushButton#PrimaryButton:pressed {{
+        background-color: {p['accent_pressed']};
+        border-color: {p['accent_pressed']};
+    }}
     QPushButton#PrimaryButton:disabled {{
         background-color: {p['neutral_bg']};
         border-color: {p['border']};
@@ -392,7 +435,12 @@ def build_stylesheet(theme_name: str, font_family: str = "Vazirmatn UI") -> str:
         font-weight: 600;
     }}
     QPushButton#VpnButton:hover {{
+        background-color: {p['vpn_hover']};
+        border-color: {p['vpn_hover']};
+    }}
+    QPushButton#VpnButton:pressed {{
         background-color: {p['vpn_border']};
+        border-color: {p['vpn_border']};
     }}
     QPushButton#DangerButton {{
         background-color: transparent;
@@ -402,6 +450,11 @@ def build_stylesheet(theme_name: str, font_family: str = "Vazirmatn UI") -> str:
     QPushButton#DangerButton:hover {{
         background-color: {p['err_bg']};
         border-color: {p['danger']};
+    }}
+    QPushButton#DangerButton:pressed {{
+        background-color: {p['err_bg']};
+        border-color: {p['danger']};
+        color: {p['danger']};
     }}
     QPushButton#GhostButton {{
         background-color: transparent;
@@ -413,8 +466,12 @@ def build_stylesheet(theme_name: str, font_family: str = "Vazirmatn UI") -> str:
     }}
     QPushButton#GhostButton:hover {{
         background-color: {p['surface_alt']};
-        border-color: {p['border_strong']};
+        border-color: {p['border_hover']};
         color: {p['text']};
+    }}
+    QPushButton#GhostButton:pressed {{
+        background-color: {p['neutral_bg']};
+        border-color: {p['border_hover']};
     }}
     QPushButton:focus {{
         border: 1px solid {p['focus']};
@@ -427,6 +484,9 @@ def build_stylesheet(theme_name: str, font_family: str = "Vazirmatn UI") -> str:
         color: {p['text']};
         font-size: 12px;
         selection-background-color: {p['selection']};
+    }}
+    QLineEdit:hover, QComboBox:hover {{
+        border-color: {p['border_hover']};
     }}
     QLineEdit, QComboBox {{
         min-height: 20px;
@@ -502,9 +562,16 @@ def build_stylesheet(theme_name: str, font_family: str = "Vazirmatn UI") -> str:
         border-radius: 3px;
         background-color: {p['bg']};
     }}
+    QCheckBox::indicator:hover {{
+        border-color: {p['focus']};
+    }}
     QCheckBox::indicator:checked {{
         background-color: {p['accent']};
         border-color: {p['accent']};
+    }}
+    QCheckBox::indicator:checked:hover {{
+        background-color: {p['accent_hover']};
+        border-color: {p['accent_hover']};
     }}
     QScrollArea {{
         border: none;
@@ -558,6 +625,7 @@ def build_stylesheet(theme_name: str, font_family: str = "Vazirmatn UI") -> str:
         background-color: {p['surface']};
         color: {p['text']};
         border: 1px solid {p['border_strong']};
+        border-radius: 6px;
         padding: 4px 8px;
         font-size: 11px;
     }}

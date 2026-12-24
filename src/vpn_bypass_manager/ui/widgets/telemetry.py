@@ -293,6 +293,33 @@ class RoutingTopologyWidget(QFrame):
         p.end()
 
 
+class _LegendSwatch(QWidget):
+    """Tiny painted line sample (solid or dashed) so chart series are separable by pattern, not just color."""
+
+    def __init__(self, color: str, dashed: bool, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._color = QColor(color)
+        self._dashed = dashed
+        self.setFixedSize(22, 10)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
+    def set_color(self, color: str) -> None:
+        self._color = QColor(color)
+        self.update()
+
+    def paintEvent(self, _event) -> None:  # type: ignore[override]
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pen = QPen(self._color, 2.0)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        if self._dashed:
+            pen.setDashPattern([3.0, 2.5])
+        p.setPen(pen)
+        y = self.height() / 2.0
+        p.drawLine(QPointF(1.0, y), QPointF(self.width() - 1.0, y))
+        p.end()
+
+
 class _TrafficCanvas(QWidget):
     """Restrained dual-line monitor chart: Physical Uplink (total carrier) vs VPN Tunnel."""
 
@@ -396,10 +423,18 @@ class LiveTrafficCard(QFrame):
         lay.setSpacing(4)
 
         hdr = QHBoxLayout()
-        hdr.setSpacing(10)
+        hdr.setSpacing(8)
         title = make_rtl_label("پایش آداپتورهای شبکه", "SectionTitle")
         hdr.addWidget(title)
         hdr.addStretch(1)
+        # Pattern + color legend: solid = VPN tunnel payload, dashed = total physical carrier.
+        self._legend_vpn = _LegendSwatch("#4C87C8", dashed=False, parent=self)
+        hdr.addWidget(self._legend_vpn, 0, Qt.AlignmentFlag.AlignVCenter)
+        hdr.addWidget(make_rtl_label("تونل VPN", "Muted"))
+        hdr.addSpacing(6)
+        self._legend_phys = _LegendSwatch("#8C96A6", dashed=True, parent=self)
+        hdr.addWidget(self._legend_phys, 0, Qt.AlignmentFlag.AlignVCenter)
+        hdr.addWidget(make_rtl_label("کل فیزیکی", "Muted"))
         lay.addLayout(hdr)
 
         rates_row = QHBoxLayout()
@@ -426,6 +461,8 @@ class LiveTrafficCard(QFrame):
 
     def apply_palette(self, p: dict[str, str]) -> None:
         self._canvas.apply_palette(p)
+        self._legend_vpn.set_color(p["vpn"])
+        self._legend_phys.set_color(p.get("physical", p["muted"]))
 
     def update_data(self, sample: TrafficSample, history: list[TrafficSample]) -> None:
         self._phys_lbl.setText(

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -45,6 +46,7 @@ class SettingsPage(QWidget):
         )
         save_top = QPushButton("ذخیره تنظیمات")
         save_top.setObjectName("PrimaryButton")
+        save_top.setToolTip("ذخیره و اعمال تنظیمات (Ctrl+S)")
         save_top.clicked.connect(self._save)
         hdr.add_action(save_top)
         root.addWidget(hdr)
@@ -86,7 +88,7 @@ class SettingsPage(QWidget):
         p1.setObjectName("Panel")
         l1 = QVBoxLayout(p1)
         l1.setContentsMargins(16, 13, 16, 13)
-        l1.setSpacing(9)
+        l1.setSpacing(6)
         l1_t = make_rtl_label("همگام‌سازی خودکار، بررسی مسیر و UAC", "SectionTitle")
         l1.addWidget(l1_t)
         l1.addWidget(make_divider())
@@ -104,9 +106,24 @@ class SettingsPage(QWidget):
             "تست اتصال مستقیم زنده (HTTPS + بررسی سوکت ویندوز) هنگام بررسی مسیر"
         )
         l1.addWidget(self.auto_sync_chk)
+        l1.addWidget(self._setting_hint(
+            "هر تغییر بلافاصله با پشتیبان خودکار روی کلاینت‌های نصب‌شده اعمال می‌شود؛ در غیر این صورت از دکمه «همگام‌سازی» استفاده کنید."
+        ))
+        l1.addSpacing(4)
         l1.addWidget(self.auto_sync_startup_chk)
+        l1.addWidget(self._setting_hint(
+            "فقط فایل پیکربندی کلاینت‌ها را ترمیم می‌کند و اتصال VPN فعال را قطع نمی‌کند."
+        ))
+        l1.addSpacing(4)
         l1.addWidget(self.auto_restart_uac_chk)
+        l1.addWidget(self._setting_hint(
+            "پنجره UAC رسمی ویندوز نمایش داده می‌شود؛ راه‌اندازی مجدد ممکن است اتصال‌های فعال را برای چند لحظه قطع کند."
+        ))
+        l1.addSpacing(4)
         l1.addWidget(self.live_verify_chk)
+        l1.addWidget(self._setting_hint(
+            "یک اتصال HTTPS واقعی برای تأیید مسیر مستقیم برقرار می‌شود؛ هیچ داده شخصی ارسال نمی‌شود."
+        ))
         body_lay.addWidget(p1)
 
         # Client Paths panel
@@ -185,6 +202,16 @@ class SettingsPage(QWidget):
         root.addWidget(scroll, 1)
 
         self.load_from_settings()
+
+        # Scoped save shortcut: active only while the Settings page (or a child) has focus.
+        save_sc = QShortcut(QKeySequence("Ctrl+S"), self)
+        save_sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        save_sc.activated.connect(self._save)
+
+    def _setting_hint(self, text: str) -> QLabel:
+        lbl = make_rtl_label(text, "Muted", word_wrap=True)
+        lbl.setStyleSheet("padding-right: 22px;")
+        return lbl
 
     def _add_path_row(self, parent_lay: QVBoxLayout, label_text: str) -> QLineEdit:
         lbl = make_rtl_label(label_text, "SecondaryText")

@@ -177,14 +177,14 @@ class _RestoreWorker(QThread):
                 else:
                     msg = f"نسخه {rec.backup_id} بازیابی شد.\nفایل‌های بازیابی‌شده: {fa_num(len(restored))}"
                     if notices:
-                        msg += "\n\n" + "\n".join(notices)
+                        msg += "\n" + "\n".join(notices)
             else:
                 restored, notices = self.sync_engine.restore_snapshot(
                     self.backup_id, client_id=self.client_id
                 )
                 msg = f"بازیابی با موفقیت انجام شد.\nفایل‌های بازیابی‌شده: {fa_num(len(restored))}"
                 if notices:
-                    msg += "\n\n" + "\n".join(notices)
+                    msg += "\n" + "\n".join(notices)
             statuses = self.sync_engine.get_all_statuses()
             self.finished_restore.emit(True, msg, statuses)
         except Exception as exc:
@@ -300,6 +300,7 @@ class MainWindow(QMainWindow):
         self._active_jobs: set[QThread] = set()
         self._icon_cache: dict[tuple[str, str, bool], object] = {}
         self._closing = False
+        self._topbar_key: tuple | None = None
         self.traffic_monitor = TrafficMonitor(history_size=60)
 
         self.setWindowTitle(f"{APP_TITLE_FA} — {__version__}")
@@ -412,13 +413,13 @@ class MainWindow(QMainWindow):
         self.tb_refresh_btn = QPushButton("بروزرسانی")
         self.tb_refresh_btn.setObjectName("GhostButton")
         self.tb_refresh_btn.setIconSize(QSize(15, 15))
-        self.tb_refresh_btn.setToolTip("بررسی مجدد وضعیت کلاینت‌ها و شبکه")
+        self.tb_refresh_btn.setToolTip("بررسی مجدد وضعیت کلاینت‌ها و شبکه (F5)")
         self.tb_refresh_btn.clicked.connect(self._on_manual_refresh)
 
         self.tb_theme_btn = QPushButton("حالت روشن")
         self.tb_theme_btn.setObjectName("GhostButton")
         self.tb_theme_btn.setIconSize(QSize(15, 15))
-        self.tb_theme_btn.setToolTip("تغییر بین پوسته تاریک و روشن")
+        self.tb_theme_btn.setToolTip("تغییر بین پوسته تاریک و روشن (Ctrl+T)")
         self.tb_theme_btn.clicked.connect(self._toggle_theme)
 
         tb_lay.addWidget(self.tb_refresh_btn)
@@ -480,6 +481,7 @@ class MainWindow(QMainWindow):
         self.domains_page.sync_requested.connect(self._on_sync_all)
         self.domains_page.verify_domain_requested.connect(self._on_verify_single)
         self.domains_page.verify_all_requested.connect(self._on_verify_all)
+        self.domains_page.toast_requested.connect(self.show_toast)
 
         self.downloads_page.routing_changed.connect(self._on_rules_changed)
         self.downloads_page.sync_requested.connect(self._on_sync_all)
@@ -510,6 +512,7 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("F5"), self).activated.connect(self._on_manual_refresh)
         QShortcut(QKeySequence("Ctrl+R"), self).activated.connect(self._on_manual_refresh)
         QShortcut(QKeySequence("Ctrl+T"), self).activated.connect(self._toggle_theme)
+        QShortcut(QKeySequence("Ctrl+,"), self).activated.connect(lambda: self.switch_page(6))
 
         # Calm 2.0s zero-subprocess traffic monitor (pauses when hidden/minimized/away from Overview)
         self._traffic_timer = QTimer(self)
@@ -890,33 +893,43 @@ class MainWindow(QMainWindow):
             self.logs_page.refresh_logs()
 
     def _update_topbar(self, statuses: list[ClientStatus]) -> None:
-        while self.tb_badge_wrap.count():
-            item = self.tb_badge_wrap.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.setParent(None)
-                w.deleteLater()
-
         supported = [s for s in statuses if s.installed and s.supports_domain_bypass]
         enabled_cnt = len(self.registry.enabled_rules())
-        self.tb_status_lbl.setText(f"{fa_num(enabled_cnt)} قانون فعال")
-
-        if self.registry.download_routing.mode == "direct":
-            self.tb_badge_wrap.addWidget(make_badge("دانلود: مستقیم", "ok"))
-        else:
-            self.tb_badge_wrap.addWidget(make_badge("دانلود: VPN", "info"))
-
-        connected_any = False
-        for s in supported:
-            if s.connected:
-                connected_any = True
-                self.tb_badge_wrap.addWidget(make_badge(f"{s.display_name}: متصل", "ok"))
-            elif s.running:
-                self.tb_badge_wrap.addWidget(make_badge(f"{s.display_name}: باز", "info"))
+        dl_mode = self.registry.download_routing.mode
+        # Diff badges by state key: no delete/recreate churn (and no flicker) on identical refreshes.
+        key = (
+            enabled_cnt,
+            dl_mode,
+            tuple(
+                (s.client_id, s.display_name, s.connected, s.running, s.restart_required)
+                for s in supported
+            ),
+        )
+        base_txt = f"{fa_num(enabled_cnt)} قانون فعال"
+        if self.tb_status_lbl.text() != base_txt:
+            self.tb_status_lbl.setText(base_txt)
+        if key != self._topbar_key:
+            self._topbar_key = key
+            while self.tb_badge_wrap.count():
+                item = self.tb_badge_wrap.takeAt(0)
+                w = item.widget()
+                if w is not None:
+                    w.setParent(None)
+                    w.deleteLater()
+            if dl_mode == "direct":
+                self.tb_badge_wrap.addWidget(make_badge("دانلود: مستقیم", "ok"))
             else:
-                self.tb_badge_wrap.addWidget(make_badge(f"{s.display_name}: متوقف", "neutral"))
-            if s.restart_required:
-                self.tb_badge_wrap.addWidget(make_badge("ری‌استارت لازم", "warn"))
+                self.tb_badge_wrap.addWidget(make_badge("دانلود: VPN", "info"))
+            for s in supported:
+                if s.connected:
+                    self.tb_badge_wrap.addWidget(make_badge(f"{s.display_name}: متصل", "ok"))
+                elif s.running:
+                    self.tb_badge_wrap.addWidget(make_badge(f"{s.display_name}: باز", "info"))
+                else:
+                    self.tb_badge_wrap.addWidget(make_badge(f"{s.display_name}: متوقف", "neutral"))
+                if s.restart_required:
+                    self.tb_badge_wrap.addWidget(make_badge("ری‌استارت لازم", "warn"))
+        connected_any = any(s.connected for s in supported)
 
         dot_state = "ok" if connected_any else "neutral"
         if self.sb_mode_dot.property("dot") != dot_state:

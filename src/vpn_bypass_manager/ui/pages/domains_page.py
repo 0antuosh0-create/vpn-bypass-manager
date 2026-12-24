@@ -52,11 +52,13 @@ class DomainsPage(QWidget):
     sync_requested = Signal()
     verify_domain_requested = Signal(str)   # emits rule_id
     verify_all_requested = Signal()
+    toast_requested = Signal(str, str)  # (message, kind)
 
     def __init__(self, registry: DomainRegistry, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.registry = registry
         self._verify_cache: dict[str, list[DomainVerifyResult]] = {}
+        self._row_rule_ids: list[str] = []
 
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 16, 24, 16)
@@ -169,6 +171,8 @@ class DomainsPage(QWidget):
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(42)
         self.table.setShowGrid(False)
+        self.table.setToolTip("دوبار کلیک روی هر ردیف = ویرایش دامنه")
+        self.table.cellDoubleClicked.connect(self._on_cell_double_clicked)
 
         hh = self.table.horizontalHeader()
         hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
@@ -247,6 +251,17 @@ class DomainsPage(QWidget):
 
         has_rows = bool(filtered)
         self.table.setVisible(has_rows)
+        if not has_rows:
+            if self.registry.rules and (query or filt != "all"):
+                self.empty_state.set_text(
+                    "موردی مطابق جست‌وجو / فیلتر یافت نشد",
+                    "عبارت جست‌وجو را کوتاه‌تر کنید یا فیلتر را روی «همه قوانین» بگذارید.",
+                )
+            else:
+                self.empty_state.set_text(
+                    "هنوز قانون دامنه‌ای ثبت نشده است",
+                    "اولین دامنه را در کادر «افزودن سریع» بالا وارد کنید؛ مثلاً سامانه دانشگاه یا سایت دانلود.",
+                )
         self.empty_state.setVisible(not has_rows)
 
         from PySide6.QtGui import QFont
@@ -258,6 +273,7 @@ class DomainsPage(QWidget):
         try:
             clear_table_clean(self.table)
             self.table.setRowCount(len(filtered))
+            self._row_rule_ids = [r.id for r in filtered]
             for row_idx, rule in enumerate(filtered):
                 # 0: Enabled animated toggle switch
                 chk_wrap = QWidget()
@@ -274,6 +290,7 @@ class DomainsPage(QWidget):
                 dom_item = QTableWidgetItem(rule.domain)
                 dom_item.setFont(mono_font)
                 dom_item.setTextAlignment(ABS_LEFT)
+                dom_item.setToolTip(rule.domain)
                 self.table.setItem(row_idx, 1, dom_item)
 
                 # 2: Scope
@@ -324,6 +341,13 @@ class DomainsPage(QWidget):
             f"مجموع: {fa_num(total)} دامنه   |   فعال: {fa_num(enabled)}   |   نمایش‌داده‌شده: {fa_num(len(filtered))}"
         )
 
+    def _on_cell_double_clicked(self, row: int, column: int) -> None:
+        # Power-user shortcut: double-click anywhere on the row (except toggle/actions) opens edit.
+        if column in (0, 5):
+            return
+        if 0 <= row < len(self._row_rule_ids):
+            self._on_edit(self._row_rule_ids[row])
+
     def _on_quick_add(self) -> None:
         self.quick_error.hide()
         raw = self.quick_domain.text()
@@ -344,6 +368,7 @@ class DomainsPage(QWidget):
             self.quick_label.clear()
             self.refresh_table()
             self.rules_changed.emit(f"افزودن دامنه {rule.domain}", pre_snap)
+            self.toast_requested.emit(f"دامنه \u2066{rule.domain}\u2069 به فهرست استثناها افزوده شد.", "ok")
         except ValueError as exc:
             self.quick_error.setText(str(exc))
             self.quick_error.show()
@@ -416,11 +441,12 @@ class DomainsPage(QWidget):
         self.refresh_table()
         if added:
             self.rules_changed.emit(f"افزودن گروهی {fa_num(added)} دامنه", pre_snap)
+            self.toast_requested.emit(f"{fa_num(added)} دامنه به فهرست استثناها افزوده شد.", "ok")
         if errors:
             QMessageBox.information(
                 self,
                 "نتیجه افزودن گروهی",
-                f"{fa_num(added)} دامنه اضافه شد.\n\nموارد ردشده:\n" + "\n".join(errors[:10]),
+                f"{fa_num(added)} دامنه اضافه شد.\nموارد ردشده:\n" + "\n".join(errors[:10]),
             )
 
     def _on_import(self) -> None:
@@ -441,7 +467,7 @@ class DomainsPage(QWidget):
                 self.rules_changed.emit(f"درون‌ریزی {fa_num(added)} دامنه", pre_snap)
             msg = f"افزوده‌شده: {fa_num(added)} | تکراری: {fa_num(skipped)}"
             if errors:
-                msg += "\n\nخطاها:\n" + "\n".join(errors[:10])
+                msg += "\nخطاها:\n" + "\n".join(errors[:10])
             QMessageBox.information(self, "نتیجه درون‌ریزی", msg)
         except Exception as exc:
             QMessageBox.warning(self, "خطا در درون‌ریزی", f"خواندن فایل ممکن نشد: {exc}")

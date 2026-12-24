@@ -61,7 +61,7 @@ _NODE_HINTS_FA: dict[str, str] = {
     "client": "کلاینت VPN نصب‌شده؛ وضعیت همگام‌سازی و دسترسی آن در بازرس نمایش داده می‌شود.",
     "tun": "رابط مجازی تونل VPN؛ شمارنده این کارت شامل ترافیک عبوری از VPN است.",
     "physical": "کارت شبکه اصلی (Wi-Fi / Ethernet)؛ کل ترافیک (مستقیم + VPN رمزگذاری‌شده) از آن می‌گذرد.",
-    "path_vpn": "مسیری که ترافیک عادی از طریق تونل رمزگذاری‌شده VPN عبور می‌کند.",
+    "path_vpn": "مسیری که ترافیک عادی از طریق تونل رمزنگاری‌شده VPN عبور می‌کند.",
     "path_direct": "تخمین ترافیک مستقیم (فیزیکی − تونل)؛ هنگام فعال بودن چند آداپتور نامشخص گزارش می‌شود.",
     "gateway": "دروازه پیش‌فرض IPv4 خوانده‌شده از جدول مسیریابی ویندوز (route print -4).",
     "dns": "سرورهای DNS فعال خوانده‌شده از ipconfig /all روی هر رابط شبکه.",
@@ -128,6 +128,7 @@ class _TopologyCanvas(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
         self._snapshot = TopologySnapshot()
+        self._nmap: dict[str, TopologyNode] = {}
         self._render_key: tuple = ()
         self._error_message: str = ""
         self._loading: bool = False
@@ -217,12 +218,13 @@ class _TopologyCanvas(QWidget):
             return  # Phase 12 guard: skip redundant repaints on identical 2s ticks
         old_struct = self._snapshot.structural_key
         self._snapshot = snap
+        self._nmap = snap.node_map()
         self._render_key = render_key
         if snap.structural_key != old_struct or not self._node_rects:
             self._recompute_layout()
             self._bg_cache = None
         else:
-            nmap = snap.node_map()
+            nmap = self._nmap
             self._visible_nodes = [nmap[n.id] for n in self._visible_nodes if n.id in nmap]
             self._rebuild_text_cache()
         if self._selected_id and self._selected_id not in self._node_rects:
@@ -469,15 +471,70 @@ class _TopologyCanvas(QWidget):
             self._resize_timer.start()
 
     def keyPressEvent(self, event) -> None:  # type: ignore[override]
-        if event.key() == Qt.Key.Key_Escape and self._selected_id:
+        key = event.key()
+        if key == Qt.Key.Key_Escape and self._selected_id:
             self._set_selected("")
             event.accept()
             return
-        if event.key() == Qt.Key.Key_R:
+        if key == Qt.Key.Key_R:
             self.refresh_requested.emit()
             event.accept()
             return
+        if key in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down):
+            self._navigate(key)
+            event.accept()
+            return
         super().keyPressEvent(event)
+
+    def _navigate(self, key: int) -> None:
+        """Raycast-style directional node navigation across the RTL column graph."""
+        if not self._visible_nodes:
+            return
+        cur_id = self._selected_id or self._hovered_id
+        cur_rect = self._node_rects.get(cur_id)
+        if cur_rect is None:
+            # Enter from the RTL start edge: rightmost column, topmost card.
+            start = None
+            start_key = None
+            for n in self._visible_nodes:
+                r = self._node_rects.get(n.id)
+                if r is None:
+                    continue
+                k = (-r.center().x(), r.top())
+                if start_key is None or k < start_key:
+                    start_key = k
+                    start = n.id
+            if start:
+                self._set_selected(start)
+            return
+        cx, cy = cur_rect.center().x(), cur_rect.center().y()
+        horizontal = key in (Qt.Key.Key_Left, Qt.Key.Key_Right)
+        best_id = ""
+        best_score = float("inf")
+        for n in self._visible_nodes:
+            if n.id == cur_id:
+                continue
+            r = self._node_rects.get(n.id)
+            if r is None:
+                continue
+            dx = r.center().x() - cx
+            dy = r.center().y() - cy
+            if key == Qt.Key.Key_Right and dx <= 4.0:
+                continue
+            if key == Qt.Key.Key_Left and dx >= -4.0:
+                continue
+            if key == Qt.Key.Key_Down and dy <= 4.0:
+                continue
+            if key == Qt.Key.Key_Up and dy >= -4.0:
+                continue
+            primary = abs(dx) if horizontal else abs(dy)
+            cross = abs(dy) if horizontal else abs(dx)
+            score = primary + cross * 2.2
+            if score < best_score:
+                best_score = score
+                best_id = n.id
+        if best_id:
+            self._set_selected(best_id)
 
     def _hit_test(self, pos: QPointF) -> str:
         # Fitts's Law: generous +4px click/hover margin around every node card
@@ -493,7 +550,7 @@ class _TopologyCanvas(QWidget):
             self._hovered_id = hit
             self.setCursor(Qt.CursorShape.PointingHandCursor if hit else Qt.CursorShape.ArrowCursor)
             if hit:
-                n = self._snapshot.node_map().get(hit)
+                n = self._nmap.get(hit)
                 if n is not None:
                     hint = _NODE_HINTS_FA.get(n.kind, "")
                     lines = [n.title, n.subtitle]
@@ -519,6 +576,7 @@ class _TopologyCanvas(QWidget):
 
     def mousePressEvent(self, event) -> None:  # type: ignore[override]
         if event.button() == Qt.MouseButton.LeftButton:
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
             hit = self._hit_test(event.position())
             self._set_selected(hit if hit != self._selected_id else "")
 
@@ -709,6 +767,7 @@ class NetworkTopologyView(QFrame):
         self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.setMinimumWidth(0)
         self._snapshot = TopologySnapshot()
+        self._nmap: dict[str, TopologyNode] = {}
         self._compact = False
         self._last_insp_key: tuple | None = None
         self._palette: dict[str, str] = get_palette("dark")
@@ -755,6 +814,11 @@ class NetworkTopologyView(QFrame):
         hdr.addStretch(1)
 
         legend = make_rtl_label("─── تأییدشده   •   ╌╌╌ استنباط‌شده   •   ··· نامشخص", "Muted")
+        legend.setToolTip(
+            "کلیک: انتخاب گره و نمایش جزئیات\n"
+            "کلیدهای جهت‌دار: جابه‌جایی انتخاب بین گره‌ها\n"
+            "Esc: لغو انتخاب  •  R: بروزرسانی"
+        )
         hdr.addWidget(legend)
 
         self._btn_retry = QPushButton("بروزرسانی")
@@ -941,6 +1005,7 @@ class NetworkTopologyView(QFrame):
             self._pill_inf.setText(t_inf)
 
         self._snapshot = snap
+        self._nmap = snap.node_map()
         self._canvas.set_snapshot(snap)
         sel = self._canvas.selected_node_id()
         if sel:
@@ -980,6 +1045,10 @@ class NetworkTopologyView(QFrame):
         if node.kind == "client":
             path_val = next((v for k, v in node.details if "مسیر پیکربندی" in k), node.title)
             return "open_clients", "مدیریت کلاینت", path_val
+        if node.kind == "host":
+            return "open_logs", "گزارش شبکه", node.title
+        if node.kind == "path_vpn":
+            return "open_clients", "وضعیت کلاینت", node.subtitle
         if node.kind in ("policy", "path_direct"):
             return "open_domains", "قوانین دامنه", node.subtitle
         if node.kind == "download_apps":
@@ -1015,7 +1084,7 @@ class NetworkTopologyView(QFrame):
             self._insp_scroll.verticalScrollBar().setValue(0)
             return
 
-        node: TopologyNode | None = self._snapshot.node_map().get(node_id)
+        node: TopologyNode | None = self._nmap.get(node_id)
         if node is None:
             return
         insp_key = (node.id, node.title, node.subtitle, node.status, node.confidence, tuple(node.details))
@@ -1056,14 +1125,35 @@ class NetworkTopologyView(QFrame):
         val_budget = max(140, (self._inspector.width() or _INSP_LOCKED_W) - 52)
         fm_mono = QFontMetrics(self._f_insp_mono)
         fm_sub = QFontMetrics(self._f_insp_sub)
+        details = node.details
+        pool_n = len(self._insp_row_pool)
+        overflow = len(details) > pool_n
 
         for idx, (div, row_w, lbl, v_lbl) in enumerate(self._insp_row_pool):
-            if idx >= len(node.details):
+            if overflow and idx == pool_n - 1:
+                # Honest overflow summary in the last pooled row: no silent truncation,
+                # full remainder available via tooltip. Fixed pool size preserved.
+                rest = details[idx:]
+                if div is not None:
+                    div.show()
+                lbl.setText("جزئیات بیشتر")
+                if v_lbl.objectName() != "SecondaryText":
+                    v_lbl.setObjectName("SecondaryText")
+                    v_lbl.style().unpolish(v_lbl)
+                    v_lbl.style().polish(v_lbl)
+                v_lbl.setWordWrap(True)
+                v_lbl.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+                v_lbl.setAlignment(ABS_RIGHT)
+                v_lbl.setText(f"+ {fa_num(len(rest))} مورد دیگر (نشانگر را روی این ردیف نگه دارید)")
+                v_lbl.setToolTip("\n".join(f"{k}: {val}" for k, val in rest))
+                row_w.show()
+                continue
+            if idx >= len(details):
                 if div is not None:
                     div.hide()
                 row_w.hide()
                 continue
-            key, val = node.details[idx]
+            key, val = details[idx]
             if div is not None:
                 div.show()
             lbl.setText(key)
