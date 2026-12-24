@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 import os
 from pathlib import Path
 from PySide6.QtCore import Qt, Signal
@@ -44,7 +45,7 @@ class LogsPage(QWidget):
     def __init__(self, registry: DomainRegistry, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.registry = registry
-        self._raw_log_lines: list[str] = []
+        self._raw_log_lines: deque[str] = deque(maxlen=300)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 16)
@@ -263,16 +264,23 @@ class LogsPage(QWidget):
         finally:
             self.ops_table.setUpdatesEnabled(True)
 
-        # File log viewer
+        # Tail last 64 KB only so UI never reads a full 1 MB log synchronously
         log_path = self.registry.data_dir / "logs" / "app.log"
         if log_path.exists():
             try:
-                lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
-                self._raw_log_lines = lines[-300:]
+                size = log_path.stat().st_size
+                with open(log_path, "rb") as fh:
+                    if size > 65536:
+                        fh.seek(size - 65536)
+                        chunk = fh.read().decode("utf-8", errors="replace")
+                        lines = chunk.splitlines()[1:]  # drop partial first line
+                    else:
+                        lines = fh.read().decode("utf-8", errors="replace").splitlines()
+                self._raw_log_lines = deque(lines[-300:], maxlen=300)
             except OSError as exc:
-                self._raw_log_lines = [f"[ERROR] Failed to read app.log: {exc}"]
+                self._raw_log_lines = deque([f"[ERROR] Failed to read app.log: {exc}"], maxlen=300)
         else:
-            self._raw_log_lines = []
+            self._raw_log_lines = deque(maxlen=300)
         self._apply_log_filter()
 
     def _apply_log_filter(self) -> None:

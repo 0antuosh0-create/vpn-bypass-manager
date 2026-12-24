@@ -469,6 +469,8 @@ class MainWindow(QMainWindow):
         self.overview_page.open_downloads_requested.connect(lambda: self.switch_page(2))
         self.overview_page.open_clients_requested.connect(lambda: self.switch_page(3))
         self.overview_page.open_logs_requested.connect(lambda: self.switch_page(4))
+        self.overview_page.refresh_requested.connect(self._on_manual_refresh)
+        self.overview_page.toast_requested.connect(self.show_toast)
 
         self.domains_page.rules_changed.connect(self._on_rules_changed)
         self.domains_page.sync_requested.connect(self._on_sync_all)

@@ -41,6 +41,8 @@ class OverviewPage(QWidget):
     open_downloads_requested = Signal()
     open_clients_requested = Signal()
     open_logs_requested = Signal()
+    refresh_requested = Signal()
+    toast_requested = Signal(str, str)
 
     def __init__(self, registry: DomainRegistry, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -110,6 +112,9 @@ class OverviewPage(QWidget):
 
         # Interactive Network Topology Map (100% real routing, gateway, DNS & adapter counters)
         self.topology = NetworkTopologyView(self)
+        self.topology.action_requested.connect(self._on_topology_action)
+        self.topology.refresh_requested.connect(self.refresh_requested.emit)
+        self.topology.toast_requested.connect(self.toast_requested.emit)
         body_lay.addWidget(self.topology)
 
         # 4 Compact KPI Tiles with subtle semantic top accent (4x1 wide, 2x2 compact)
@@ -190,6 +195,16 @@ class OverviewPage(QWidget):
 
         scroll.setWidget(body)
         root.addWidget(scroll, 1)
+
+    def _on_topology_action(self, action: str, _node_id: str) -> None:
+        if action == "open_clients":
+            self.open_clients_requested.emit()
+        elif action == "open_domains":
+            self.open_domains_requested.emit()
+        elif action == "open_downloads":
+            self.open_downloads_requested.emit()
+        elif action == "open_logs":
+            self.open_logs_requested.emit()
 
     def resizeEvent(self, event) -> None:  # type: ignore[override]
         super().resizeEvent(event)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -14,6 +14,7 @@ from PySide6.QtGui import (
     QTextOption,
 )
 from PySide6.QtWidgets import (
+    QApplication,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -45,6 +46,20 @@ _CONF_META: dict[str, tuple[str, str]] = {
 }
 
 _SECONDARY_NODE_KINDS = {"download_apps", "gateway", "dns"}
+_MAX_ICON_CACHE = 48
+
+_NODE_HINTS_FA: dict[str, str] = {
+    "host": "مرکز کنترل و قوانین شبکه در سیستم ویندوز شما.",
+    "policy": "تعیین می‌کند چه دامنه‌ها یا برنامه‌هایی مستقیم باز شوند و بقیه از VPN عبور کنند.",
+    "download_apps": "برنامه‌هایی که هنگام فعال بودن «دانلود مستقیم» از VPN عبور نمی‌کنند (بدون شمارش پروسه‌ای).",
+    "client": "کلاینت VPN نصب‌شده؛ وضعیت همگام‌سازی و دسترسی آن در بازرس نمایش داده می‌شود.",
+    "tun": "رابط مجازی تونل VPN؛ شمارنده این کارت شامل ترافیک عبوری از VPN است.",
+    "physical": "کارت شبکه اصلی (Wi-Fi / Ethernet)؛ کل ترافیک (مستقیم + VPN رمزگذاری‌شده) از آن می‌گذرد.",
+    "path_vpn": "مسیری که ترافیک عادی از طریق تونل رمزگذاری‌شده VPN عبور می‌کند.",
+    "path_direct": "تخمین ترافیک مستقیم (فیزیکی − تونل)؛ هنگام فعال بودن چند آداپتور نامشخص گزارش می‌شود.",
+    "gateway": "دروازه پیش‌فرض IPv4 خوانده‌شده از جدول مسیریابی ویندوز (route print -4).",
+    "dns": "سرورهای DNS فعال خوانده‌شده از ipconfig /all روی هر رابط شبکه.",
+}
 
 # Strict 3-row card geometry (mathematically prevents text overlap at every size)
 _CARD_MIN_H = 74.0
@@ -93,16 +108,20 @@ class _TopologyCanvas(QWidget):
     """Cached, zero-overlap hybrid graph canvas with column lanes, port anchors & hover/click focus."""
 
     node_selected = Signal(str)
+    refresh_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMinimumHeight(376)
         self.setMinimumWidth(460)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
         self._snapshot = TopologySnapshot()
         self._render_key: tuple = ()
+        self._error_message: str = ""
+        self._loading: bool = False
         self._node_rects: dict[str, QRectF] = {}
         self._col_lanes: list[tuple[QRectF, str]] = []
         self._visible_nodes: list[TopologyNode] = []
@@ -116,6 +135,12 @@ class _TopologyCanvas(QWidget):
         self._icon_pm_cache: dict[tuple[str, str, int], QPixmap] = {}
         self._bg_cache: QPixmap | None = None
         self._bg_cache_key: tuple = ()
+
+        # Debounced resize timer prevents bg pixmap + path thrashing while dragging window edge
+        self._resize_timer = QTimer(self)
+        self._resize_timer.setSingleShot(True)
+        self._resize_timer.setInterval(60)
+        self._resize_timer.timeout.connect(self._on_debounced_resize)
 
         # Pre-built font objects (tabular-nums monospace prevents live 2s jitter)
         self._f_col = QFont()
@@ -212,6 +237,8 @@ class _TopologyCanvas(QWidget):
         key = (name, color, size)
         pm = self._icon_pm_cache.get(key)
         if pm is None:
+            if len(self._icon_pm_cache) >= _MAX_ICON_CACHE:
+                self._icon_pm_cache.clear()
             pm = make_nav_icon(name, color, size, filled=False).pixmap(size, size)
             self._icon_pm_cache[key] = pm
         return pm
@@ -413,14 +440,41 @@ class _TopologyCanvas(QWidget):
         self._cached_edges = cached_edges
         self._rebuild_text_cache()
 
+    def set_state_flags(self, *, loading: bool = False, error_message: str = "") -> None:
+        if self._loading == loading and self._error_message == error_message:
+            return
+        self._loading = bool(loading)
+        self._error_message = error_message
+        self.update()
+
+    def _on_debounced_resize(self) -> None:
+        self._bg_cache = None
+        self._recompute_layout()
+        self.update()
+
     def resizeEvent(self, event) -> None:  # type: ignore[override]
         super().resizeEvent(event)
-        self._recompute_layout()
+        if not self._node_rects:
+            self._recompute_layout()
+        else:
+            self._resize_timer.start()
+
+    def keyPressEvent(self, event) -> None:  # type: ignore[override]
+        if event.key() == Qt.Key.Key_Escape and self._selected_id:
+            self._set_selected("")
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_R:
+            self.refresh_requested.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def _hit_test(self, pos: QPointF) -> str:
+        # Fitts's Law: generous +4px click/hover margin around every node card
         for node in reversed(self._visible_nodes):
             rect = self._node_rects.get(node.id)
-            if rect is not None and rect.contains(pos):
+            if rect is not None and rect.adjusted(-4.0, -4.0, 4.0, 4.0).contains(pos):
                 return node.id
         return ""
 
@@ -432,10 +486,15 @@ class _TopologyCanvas(QWidget):
             if hit:
                 n = self._snapshot.node_map().get(hit)
                 if n is not None:
-                    self.setToolTip(f"{n.title}\n{n.subtitle}" + (f"\n{n.metric}" if n.metric else ""))
+                    hint = _NODE_HINTS_FA.get(n.kind, "")
+                    lines = [n.title, n.subtitle]
+                    if n.metric:
+                        lines.append(n.metric)
+                    if hint:
+                        lines.append(hint)
+                    self.setToolTip("\n".join(lines))
             else:
                 self.setToolTip("")
-            # Instant hover highlight without locking selection
             if not self._selected_id:
                 self._dim_factor = 1.0 if hit else 0.0
             self.update()
@@ -476,6 +535,20 @@ class _TopologyCanvas(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
         pal = self._palette
+        if self._error_message or (not self._visible_nodes and not self._loading):
+            msg = self._error_message or "هنوز اطلاعاتی از شبکه و کلاینت‌های VPN دریافت نشده است."
+            p.setFont(self._f_title)
+            p.setPen(QColor(pal["warn_fg"] if self._error_message else pal["muted"]))
+            p.drawText(QRectF(24.0, 24.0, self.width() - 48.0, self.height() - 48.0), msg, self._opt_center)
+            p.end()
+            return
+        if self._loading and not self._visible_nodes:
+            p.setFont(self._f_title)
+            p.setPen(QColor(pal["muted"]))
+            p.drawText(QRectF(24.0, 24.0, self.width() - 48.0, self.height() - 48.0), "در حال بررسی توپولوژی شبکه…", self._opt_center)
+            p.end()
+            return
+
         focus_id = self._active_focus_id()
         rel_nodes, rel_edges = self._related_sets(focus_id)
         dim_t = self._dim_factor if focus_id else 0.0
@@ -615,7 +688,11 @@ class _TopologyCanvas(QWidget):
 
 
 class NetworkTopologyView(QFrame):
-    """Balanced UniFi/Linear/Fluent 2 interactive topology card with stat pills & inspector drawer."""
+    """Balanced UniFi/Linear/Fluent 2 interactive topology card with actionable Inspector drawer."""
+
+    action_requested = Signal(str, str)  # (action_key, node_id)
+    refresh_requested = Signal()
+    toast_requested = Signal(str, str)  # (message, kind)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -625,21 +702,36 @@ class NetworkTopologyView(QFrame):
         self._compact = False
         self._last_insp_key: tuple | None = None
         self._palette: dict[str, str] = get_palette("dark")
+        self._copy_value: str = ""
+        self._current_action_key: str = ""
+        self._current_node_id: str = ""
+
+        self._copy_reset_timer = QTimer(self)
+        self._copy_reset_timer.setSingleShot(True)
+        self._copy_reset_timer.setInterval(1800)
+        self._copy_reset_timer.timeout.connect(self._reset_copy_btn)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 14, 16, 14)
         root.setSpacing(12)
 
-        # Header with crisp individual stat pill badges (numbers never run together!)
         hdr = QHBoxLayout()
         hdr.setSpacing(8)
         t_lbl = QLabel("توپولوژی زنده شبکه")
         t_lbl.setObjectName("SectionTitle")
         hdr.addWidget(t_lbl)
 
-        self._pill_nodes = make_badge("۰ گره", "neutral")
-        self._pill_conf = make_badge("۰ تأییدشده", "ok")
-        self._pill_inf = make_badge("۰ استنباط‌شده", "warn")
+        self._pill_nodes = make_badge("۰ گره", "neutral", "تعداد کل اجزای شناسایی‌شده در نقشه شبکه")
+        self._pill_conf = make_badge(
+            "۰ تأییدشده",
+            "ok",
+            "ارتباطاتی که مستقیماً از وضعیت کلاینت VPN، رجیستری ویندوز یا جدول مسیریابی تأیید شده‌اند.",
+        )
+        self._pill_inf = make_badge(
+            "۰ استنباط‌شده",
+            "warn",
+            "ارتباطات یا نرخ‌هایی که به‌صورت تخمینی (مثلاً کسر تونل از کارت فیزیکی) محاسبه شده‌اند.",
+        )
         hdr.addWidget(self._pill_nodes)
         hdr.addWidget(self._pill_conf)
         hdr.addWidget(self._pill_inf)
@@ -649,10 +741,18 @@ class NetworkTopologyView(QFrame):
         legend.setObjectName("Muted")
         hdr.addWidget(legend)
 
+        self._btn_retry = QPushButton("بروزرسانی")
+        self._btn_retry.setObjectName("GhostButton")
+        self._btn_retry.setToolTip("بررسی مجدد توپولوژی و شبکه (کلید R)")
+        self._btn_retry.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_retry.clicked.connect(self.refresh_requested.emit)
+        hdr.addWidget(self._btn_retry)
+
         self._btn_toggle_branches = QPushButton("نمای هسته")
         self._btn_toggle_branches.setObjectName("GhostButton")
         self._btn_toggle_branches.setCheckable(True)
         self._btn_toggle_branches.setChecked(True)
+        self._btn_toggle_branches.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_toggle_branches.setToolTip("جابه‌جایی بین نمای کامل و نمای فشرده هسته")
         self._btn_toggle_branches.clicked.connect(self._on_toggle_branches)
         hdr.addWidget(self._btn_toggle_branches)
@@ -666,6 +766,7 @@ class NetworkTopologyView(QFrame):
 
         self._canvas = _TopologyCanvas(self)
         self._canvas.node_selected.connect(self._on_node_selected)
+        self._canvas.refresh_requested.connect(self.refresh_requested.emit)
 
         # Sleek side Inspector Drawer
         self._inspector = QFrame()
@@ -715,8 +816,47 @@ class NetworkTopologyView(QFrame):
         self._insp_details_lay = QVBoxLayout(self._insp_details_host)
         self._insp_details_lay.setContentsMargins(0, 0, 0, 0)
         self._insp_details_lay.setSpacing(6)
+        # Fixed reusable pool of 8 detail rows (zero QObject churn / zero leak on repeated node clicks!)
+        self._insp_row_pool: list[tuple[QFrame | None, QWidget, QLabel, QLabel]] = []
+        for idx in range(8):
+            div = make_divider() if idx > 0 else None
+            if div is not None:
+                div.hide()
+                self._insp_details_lay.addWidget(div)
+            row_w = QWidget()
+            rl = QVBoxLayout(row_w)
+            rl.setContentsMargins(0, 2, 0, 2)
+            rl.setSpacing(1)
+            k_lbl = QLabel("")
+            k_lbl.setObjectName("Muted")
+            k_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            v_lbl = QLabel("")
+            v_lbl.setObjectName("SecondaryText")
+            v_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            rl.addWidget(k_lbl)
+            rl.addWidget(v_lbl)
+            row_w.hide()
+            self._insp_details_lay.addWidget(row_w)
+            self._insp_row_pool.append((div, row_w, k_lbl, v_lbl))
         self._insp_details_host.hide()
         insp_lay.addWidget(self._insp_details_host)
+
+        # Actionable quick-action bar (reused — zero widget leak across selections)
+        self._insp_actions_host = QWidget()
+        act_lay = QHBoxLayout(self._insp_actions_host)
+        act_lay.setContentsMargins(0, 6, 0, 0)
+        act_lay.setSpacing(6)
+        self._btn_copy = QPushButton("کپی مقدار")
+        self._btn_copy.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_copy.clicked.connect(self._on_copy_clicked)
+        self._btn_quick_action = QPushButton("مشاهده")
+        self._btn_quick_action.setObjectName("PrimaryButton")
+        self._btn_quick_action.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_quick_action.clicked.connect(self._on_quick_action_clicked)
+        act_lay.addWidget(self._btn_copy)
+        act_lay.addWidget(self._btn_quick_action, 1)
+        self._insp_actions_host.hide()
+        insp_lay.addWidget(self._insp_actions_host)
         insp_lay.addStretch(1)
 
         self._body_lay.addWidget(self._canvas, 0, 0)
@@ -757,18 +897,55 @@ class NetworkTopologyView(QFrame):
             self._on_node_selected(sel)
 
     def _clear_inspector_rows(self) -> None:
-        while self._insp_details_lay.count():
-            item = self._insp_details_lay.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.setParent(None)
-                w.deleteLater()
+        for div, row_w, _k_lbl, _v_lbl in self._insp_row_pool:
+            if div is not None:
+                div.hide()
+            row_w.hide()
+
+    def set_error(self, message: str) -> None:
+        self._canvas.set_state_flags(loading=False, error_message=message)
+
+    def set_loading(self, loading: bool) -> None:
+        self._canvas.set_state_flags(loading=loading, error_message="")
+
+    def _reset_copy_btn(self) -> None:
+        self._btn_copy.setText("کپی مقدار")
+
+    def _on_copy_clicked(self) -> None:
+        if not self._copy_value:
+            return
+        app = QApplication.instance()
+        if app is not None:
+            app.clipboard().setText(self._copy_value)
+        self._btn_copy.setText("کپی شد ✓")
+        self._copy_reset_timer.start()
+        self.toast_requested.emit("مقدار انتخاب‌شده در کلیپ‌بورد کپی شد.", "ok")
+
+    def _on_quick_action_clicked(self) -> None:
+        if self._current_action_key:
+            self.action_requested.emit(self._current_action_key, self._current_node_id)
+
+    def _resolve_node_action(self, node: TopologyNode) -> tuple[str, str, str]:
+        """Return (action_key, button_label, copyable_primary_value)."""
+        if node.kind == "client":
+            path_val = next((v for k, v in node.details if "مسیر پیکربندی" in k), node.title)
+            return "open_clients", "مدیریت کلاینت", path_val
+        if node.kind in ("policy", "path_direct"):
+            return "open_domains", "قوانین دامنه", node.subtitle
+        if node.kind == "download_apps":
+            return "open_downloads", "مسیریابی دانلود", node.subtitle
+        if node.kind in ("gateway", "dns", "tun", "physical"):
+            return "open_logs", "گزارش و DNS", node.subtitle if node.subtitle != "نامشخص" else node.title
+        return "open_domains", "قوانین دامنه", node.title
 
     def _on_node_selected(self, node_id: str) -> None:
         if not node_id:
             if self._last_insp_key == ("",):
                 return
             self._last_insp_key = ("",)
+            self._copy_value = ""
+            self._current_action_key = ""
+            self._current_node_id = ""
             self._clear_inspector_rows()
             self._insp_title.setText("بازرس گره")
             self._insp_badge.setText("بدون انتخاب")
@@ -777,6 +954,7 @@ class NetworkTopologyView(QFrame):
             self._insp_badge.style().polish(self._insp_badge)
             self._insp_conf.hide()
             self._insp_details_host.hide()
+            self._insp_actions_host.hide()
             self._insp_empty.show()
             return
 
@@ -793,6 +971,14 @@ class NetworkTopologyView(QFrame):
         self._insp_conf.show()
         self._insp_details_host.show()
 
+        self._current_action_key, act_label, copy_val = self._resolve_node_action(node)
+        self._current_node_id = node.id
+        self._copy_value = copy_val
+        self._btn_quick_action.setText(act_label)
+        self._btn_copy.setText("کپی مقدار")
+        self._btn_copy.setToolTip(f"کپی «{copy_val}»")
+        self._insp_actions_host.show()
+
         self._insp_title.setText(node.title)
         st_txt, st_lvl = _STATUS_META.get(node.status, ("نامشخص", "neutral"))
         self._insp_badge.setText(st_txt)
@@ -802,31 +988,34 @@ class NetworkTopologyView(QFrame):
         conf_txt, _ = _CONF_META.get(node.confidence, ("نامشخص", "neutral"))
         self._insp_conf.setText(f"اطمینان: {conf_txt}  •  \u2066{node.subtitle}\u2069")
 
-        for idx, (key, val) in enumerate(node.details[:8]):
-            if idx > 0:
-                self._insp_details_lay.addWidget(make_divider())
-            row_w = QWidget()
-            rl = QVBoxLayout(row_w)
-            rl.setContentsMargins(0, 2, 0, 2)
-            rl.setSpacing(1)
-            lbl = QLabel(key)
-            lbl.setObjectName("Muted")
-            lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        for idx, (div, row_w, lbl, v_lbl) in enumerate(self._insp_row_pool):
+            if idx >= len(node.details):
+                if div is not None:
+                    div.hide()
+                row_w.hide()
+                continue
+            key, val = node.details[idx]
+            if div is not None:
+                div.show()
+            lbl.setText(key)
             is_tech = all(ord(ch) < 128 or ch in "↓↑≈~•/" for ch in val)
             display_val = f"\u2066{val}\u2069" if is_tech else val
-            v_lbl = QLabel(display_val)
-            v_lbl.setObjectName("MonoLabel" if (":" in val and "\\" in val) else "SecondaryText")
+            obj_name = "MonoLabel" if (":" in val and "\\" in val) else "SecondaryText"
+            if v_lbl.objectName() != obj_name:
+                v_lbl.setObjectName(obj_name)
+                v_lbl.style().unpolish(v_lbl)
+                v_lbl.style().polish(v_lbl)
             v_lbl.setWordWrap(not ("\\" in val))
             if is_tech:
                 v_lbl.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
                 v_lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
                 v_lbl.setToolTip(val)
             else:
+                v_lbl.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
                 v_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            v_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            rl.addWidget(lbl)
-            rl.addWidget(v_lbl)
-            self._insp_details_lay.addWidget(row_w)
+                v_lbl.setToolTip("")
+            v_lbl.setText(display_val)
+            row_w.show()
 
     def resizeEvent(self, event) -> None:  # type: ignore[override]
         super().resizeEvent(event)
