@@ -95,6 +95,8 @@ def _resolve_lnk_target(lnk_path: Path) -> Path | None:
             ["powershell", "-NoProfile", "-Command", cmd],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
             env=env,
             creationflags=creationflags,
@@ -480,13 +482,15 @@ class V2RayNAdapter(VpnClientAdapter):
                 [str(self.xray_exe_path), "run", "-test", "-c", tmp_name],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=10,
                 env=env,
                 creationflags=creationflags,
             )
             if res.returncode == 0:
                 return (True, "Configuration OK")
-            return (False, (res.stdout + "\n" + res.stderr).strip())
+            return (False, ((res.stdout or "") + "\n" + (res.stderr or "")).strip())
         except Exception as exc:
             return (False, str(exc))
         finally:

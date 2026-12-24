@@ -85,6 +85,8 @@ def snapshot_running_processes() -> dict[str, list[int]]:
                 ["tasklist", "/FO", "CSV", "/NH"],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=5,
                 creationflags=creationflags,
             )
@@ -200,6 +202,8 @@ def is_service_running(service_name: str) -> bool:
                 ["sc", "query", service_name],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=4,
                 creationflags=creationflags,
             )

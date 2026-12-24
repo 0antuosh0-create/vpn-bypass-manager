@@ -66,6 +66,8 @@ def _get_direct_wifi_or_eth_ip() -> str:
             ["powershell", "-NoProfile", "-Command", cmd],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
             creationflags=creationflags,
         )
@@ -107,6 +109,8 @@ def _get_process_sockets_for_port(process_name: str, port: int = 443) -> list[tu
             ["powershell", "-NoProfile", "-Command", cmd],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
             creationflags=creationflags,
         )
@@ -277,6 +281,8 @@ def get_system_dns_and_ipv6_summary() -> dict[str, object]:
             ["powershell", "-NoProfile", "-Command", cmd],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=6,
             creationflags=creationflags,
         )
