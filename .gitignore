@@ -37,6 +37,7 @@ launch_vpn_bypass_manager.vbs
 
 # Screenshots / temporary artifacts
 screenshots/
+!docs/screenshots/
 *.png.tmp
 
 # OS / Editor files
