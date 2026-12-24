@@ -579,8 +579,12 @@ class V2RayNAdapter(VpnClientAdapter):
     ) -> dict[str, Any]:
         """Build updated binConfigs/config.json in memory (validating DNS + routing cleanly)."""
         updated = json.loads(json.dumps(bin_cfg))  # deep copy
-        dns_obj = updated.setdefault("dns", {})
-        dns_servers = dns_obj.setdefault("servers", [])
+        if not isinstance(updated.get("dns"), dict):
+            updated["dns"] = {}
+        dns_obj = updated["dns"]
+        if not isinstance(dns_obj.get("servers"), list):
+            dns_obj["servers"] = []
+        dns_servers = dns_obj["servers"]
 
         # FIX DNS LEAK: Strip managed/removed domains from ALL direct-dns-* servers, not only direct-dns-vbm!
         cleaned_dns_servers: list[Any] = []
@@ -611,8 +615,8 @@ class V2RayNAdapter(VpnClientAdapter):
         if desired_tokens:
             direct_dns_addr = "119.29.29.29"
             gui_cfg = self._read_gui_config()
-            if gui_cfg:
-                direct_dns_addr = gui_cfg.get("SimpleDNSItem", {}).get("DirectDNS") or direct_dns_addr
+            if gui_cfg and isinstance(gui_cfg.get("SimpleDNSItem"), dict):
+                direct_dns_addr = gui_cfg["SimpleDNSItem"].get("DirectDNS") or direct_dns_addr
             cleaned_dns_servers.insert(
                 1 if cleaned_dns_servers else 0,
                 {
@@ -625,7 +629,11 @@ class V2RayNAdapter(VpnClientAdapter):
         dns_obj["servers"] = cleaned_dns_servers
 
         # Update routing rules cleanly without deleting combined ip/port/process rules
-        r_rules = updated.setdefault("routing", {}).setdefault("rules", [])
+        if not isinstance(updated.get("routing"), dict):
+            updated["routing"] = {}
+        if not isinstance(updated["routing"].get("rules"), list):
+            updated["routing"]["rules"] = []
+        r_rules = updated["routing"]["rules"]
         new_r_rules: list[dict[str, Any]] = []
         dns_rule_updated = False
         for r in r_rules:
@@ -999,7 +1007,9 @@ class V2RayNAdapter(VpnClientAdapter):
         if not gui_cfg:
             return
 
-        sys_item = gui_cfg.setdefault("SystemProxyItem", {})
+        if not isinstance(gui_cfg.get("SystemProxyItem"), dict):
+            gui_cfg["SystemProxyItem"] = {}
+        sys_item = gui_cfg["SystemProxyItem"]
         raw_exc = str(sys_item.get("SystemProxyExceptions") or "")
         items = [x.strip() for x in raw_exc.split(";") if x.strip()]
 
@@ -1060,7 +1070,10 @@ class V2RayNAdapter(VpnClientAdapter):
         bin_has_rule = False
         bin_cfg = self._read_bin_config()
         if bin_cfg is not None:
-            for r in bin_cfg.get("routing", {}).get("rules", []):
+            routing_obj = bin_cfg.get("routing") if isinstance(bin_cfg.get("routing"), dict) else {}
+            for r in routing_obj.get("rules") or []:
+                if not isinstance(r, dict):
+                    continue
                 if r.get("outboundTag") == "direct":
                     if any(str(tok).strip().lower() == expected_tok_low for tok in (r.get("domain") or [])):
                         bin_has_rule = True

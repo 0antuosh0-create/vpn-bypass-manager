@@ -232,27 +232,28 @@ class DomainRegistry:
         enabled: bool = True,
         allow_overlap: bool = True,
     ) -> DomainRule:
-        val = normalize_and_validate_domain(raw_domain)
-        if not val.valid:
-            raise ValueError(val.error)
+        with self._lock:
+            val = normalize_and_validate_domain(raw_domain)
+            if not val.valid:
+                raise ValueError(val.error)
 
-        conflict_type, msg = find_rule_conflict(
-            val.normalized, include_subdomains, self.rules
-        )
-        if conflict_type == "duplicate":
-            raise ValueError(msg)
-        if conflict_type in ("covered", "covers") and not allow_overlap:
-            raise ValueError(msg)
+            conflict_type, msg = find_rule_conflict(
+                val.normalized, include_subdomains, self.rules
+            )
+            if conflict_type == "duplicate":
+                raise ValueError(msg)
+            if conflict_type in ("covered", "covers") and not allow_overlap:
+                raise ValueError(msg)
 
-        rule = DomainRule(
-            domain=val.normalized,
-            include_subdomains=include_subdomains,
-            enabled=enabled,
-            label=label.strip(),
-        )
-        self.rules.append(rule)
-        self.save()
-        return rule
+            rule = DomainRule(
+                domain=val.normalized,
+                include_subdomains=include_subdomains,
+                enabled=enabled,
+                label=label.strip(),
+            )
+            self.rules.append(rule)
+            self.save()
+            return rule
 
     def update_rule(
         self,
@@ -262,93 +263,102 @@ class DomainRegistry:
         label: str,
         enabled: bool,
     ) -> DomainRule:
-        rule = self.get_rule(rule_id)
-        if not rule:
-            raise KeyError("قانون موردنظر پیدا نشد.")
+        with self._lock:
+            rule = self.get_rule(rule_id)
+            if not rule:
+                raise KeyError("قانون موردنظر پیدا نشد.")
 
-        val = normalize_and_validate_domain(raw_domain)
-        if not val.valid:
-            raise ValueError(val.error)
+            val = normalize_and_validate_domain(raw_domain)
+            if not val.valid:
+                raise ValueError(val.error)
 
-        conflict_type, msg = find_rule_conflict(
-            val.normalized, include_subdomains, self.rules, ignore_rule_id=rule_id
-        )
-        if conflict_type == "duplicate":
-            raise ValueError(msg)
+            conflict_type, msg = find_rule_conflict(
+                val.normalized, include_subdomains, self.rules, ignore_rule_id=rule_id
+            )
+            if conflict_type == "duplicate":
+                raise ValueError(msg)
 
-        rule.domain = val.normalized
-        rule.include_subdomains = include_subdomains
-        rule.label = label.strip()
-        rule.enabled = enabled
-        rule.updated_at = utc_now_iso()
-        self.save()
-        return rule
+            rule.domain = val.normalized
+            rule.include_subdomains = include_subdomains
+            rule.label = label.strip()
+            rule.enabled = enabled
+            rule.updated_at = utc_now_iso()
+            self.save()
+            return rule
 
     def toggle_rule(self, rule_id: str, enabled: bool | None = None) -> DomainRule:
-        rule = self.get_rule(rule_id)
-        if not rule:
-            raise KeyError("قانون موردنظر پیدا نشد.")
-        rule.enabled = (not rule.enabled) if enabled is None else enabled
-        rule.updated_at = utc_now_iso()
-        self.save()
-        return rule
+        with self._lock:
+            rule = self.get_rule(rule_id)
+            if not rule:
+                raise KeyError("قانون موردنظر پیدا نشد.")
+            rule.enabled = (not rule.enabled) if enabled is None else enabled
+            rule.updated_at = utc_now_iso()
+            self.save()
+            return rule
 
     def remove_rule(self, rule_id: str) -> DomainRule:
-        for idx, rule in enumerate(self.rules):
-            if rule.id == rule_id:
-                removed = self.rules.pop(idx)
-                self.save()
-                return removed
-        raise KeyError("قانون موردنظر پیدا نشد.")
+        with self._lock:
+            for idx, rule in enumerate(self.rules):
+                if rule.id == rule_id:
+                    removed = self.rules.pop(idx)
+                    self.save()
+                    return removed
+            raise KeyError("قانون موردنظر پیدا نشد.")
 
     def enabled_rules(self) -> list[DomainRule]:
-        return [r for r in self.rules if r.enabled]
+        with self._lock:
+            return [r for r in self.rules if r.enabled]
 
     # ── Download Routing CRUD ──────────────────────────────────────────────
 
     def set_download_mode(self, mode: str) -> None:
         if mode not in ("vpn", "direct"):
             raise ValueError("حالت مسیریابی دانلود نامعتبر است.")
-        self.download_routing.mode = mode
-        self.save()
+        with self._lock:
+            self.download_routing.mode = mode
+            self.save()
 
     def set_bittorrent_direct(self, enabled: bool) -> None:
-        self.download_routing.route_bittorrent_direct = bool(enabled)
-        self.save()
+        with self._lock:
+            self.download_routing.route_bittorrent_direct = bool(enabled)
+            self.save()
 
     def toggle_download_app(self, app_id: str, enabled: bool | None = None) -> DownloadAppRule:
-        for app in self.download_routing.apps:
-            if app.id == app_id:
-                app.enabled = (not app.enabled) if enabled is None else bool(enabled)
-                self.save()
-                return app
-        raise KeyError("برنامه دانلود موردنظر پیدا نشد.")
+        with self._lock:
+            for app in self.download_routing.apps:
+                if app.id == app_id:
+                    app.enabled = (not app.enabled) if enabled is None else bool(enabled)
+                    self.save()
+                    return app
+            raise KeyError("برنامه دانلود موردنظر پیدا نشد.")
 
     def add_download_app(self, raw_exe_or_path: str, display_name: str = "") -> DownloadAppRule:
         ok, exe_name, resolved_path, err = validate_exe_name_or_path(raw_exe_or_path)
         if not ok:
             raise ValueError(err)
-        for existing in self.download_routing.apps:
-            if existing.exe_name.lower() == exe_name.lower():
-                raise ValueError(f"برنامه {exe_name} قبلاً در فهرست ثبت شده است.")
-        app = DownloadAppRule(
-            exe_name=exe_name,
-            display_name=display_name.strip() or exe_name,
-            enabled=True,
-            custom_path=resolved_path,
-            is_builtin=False,
-        )
-        self.download_routing.apps.append(app)
-        self.save()
-        return app
+        with self._lock:
+            for existing in self.download_routing.apps:
+                if existing.exe_name.lower() == exe_name.lower():
+                    raise ValueError(f"برنامه {exe_name} قبلاً در فهرست ثبت شده است.")
+            app = DownloadAppRule(
+                exe_name=exe_name,
+                display_name=display_name.strip() or exe_name,
+                enabled=True,
+                custom_path=resolved_path,
+                is_builtin=False,
+            )
+            self.download_routing.apps.append(app)
+            self.save()
+            return app
 
     def remove_download_app(self, app_id: str) -> DownloadAppRule:
-        for idx, app in enumerate(self.download_routing.apps):
-            if app.id == app_id:
-                removed = self.download_routing.apps.pop(idx)
-                self.save()
-                return removed
-        raise KeyError("برنامه دانلود موردنظر پیدا نشد.")
+        with self._lock:
+            for idx, app in enumerate(self.download_routing.apps):
+                if app.id == app_id:
+                    removed = self.download_routing.apps.pop(idx)
+                    self.save()
+                    return removed
+            raise KeyError("برنامه دانلود موردنظر پیدا نشد.")
 
     def add_download_domain(
         self, raw_domain: str, include_subdomains: bool = True, label: str = ""
@@ -356,35 +366,38 @@ class DomainRegistry:
         val = normalize_and_validate_domain(raw_domain)
         if not val.valid:
             raise ValueError(val.error)
-        for existing in self.download_routing.download_domains:
-            if existing.domain == val.normalized:
-                raise ValueError(f"دامنه دانلود {val.normalized} قبلاً ثبت شده است.")
-        rule = DomainRule(
-            domain=val.normalized,
-            include_subdomains=include_subdomains,
-            enabled=True,
-            label=label.strip(),
-        )
-        self.download_routing.download_domains.append(rule)
-        self.save()
-        return rule
+        with self._lock:
+            for existing in self.download_routing.download_domains:
+                if existing.domain == val.normalized:
+                    raise ValueError(f"دامنه دانلود {val.normalized} قبلاً ثبت شده است.")
+            rule = DomainRule(
+                domain=val.normalized,
+                include_subdomains=include_subdomains,
+                enabled=True,
+                label=label.strip(),
+            )
+            self.download_routing.download_domains.append(rule)
+            self.save()
+            return rule
 
     def toggle_download_domain(self, rule_id: str, enabled: bool | None = None) -> DomainRule:
-        for rule in self.download_routing.download_domains:
-            if rule.id == rule_id:
-                rule.enabled = (not rule.enabled) if enabled is None else bool(enabled)
-                rule.updated_at = utc_now_iso()
-                self.save()
-                return rule
-        raise KeyError("دامنه دانلود موردنظر پیدا نشد.")
+        with self._lock:
+            for rule in self.download_routing.download_domains:
+                if rule.id == rule_id:
+                    rule.enabled = (not rule.enabled) if enabled is None else bool(enabled)
+                    rule.updated_at = utc_now_iso()
+                    self.save()
+                    return rule
+            raise KeyError("دامنه دانلود موردنظر پیدا نشد.")
 
     def remove_download_domain(self, rule_id: str) -> DomainRule:
-        for idx, rule in enumerate(self.download_routing.download_domains):
-            if rule.id == rule_id:
-                removed = self.download_routing.download_domains.pop(idx)
-                self.save()
-                return removed
-        raise KeyError("دامنه دانلود موردنظر پیدا نشد.")
+        with self._lock:
+            for idx, rule in enumerate(self.download_routing.download_domains):
+                if rule.id == rule_id:
+                    removed = self.download_routing.download_domains.pop(idx)
+                    self.save()
+                    return removed
+            raise KeyError("دامنه دانلود موردنظر پیدا نشد.")
 
     # ── Operation Log & Managed Tracking ───────────────────────────────────
 

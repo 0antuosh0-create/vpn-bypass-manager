@@ -550,6 +550,8 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(180, lambda: self.open_setup_wizard(auto_start_scan=False))
 
     def open_setup_wizard(self, auto_start_scan: bool = False) -> None:
+        if self._closing:
+            return
         dlg = SetupWizardDialog(
             self.registry,
             parent=self,
@@ -592,6 +594,8 @@ class MainWindow(QMainWindow):
             btn.set_icon(self._get_cached_nav_icon(theme_name, icon_name, active), 18)
 
     def _prompt_interrupted_op(self, info: dict) -> None:
+        if self._closing:
+            return
         op_name = str(info.get("operation") or "همگام‌سازی")
         backup_id = str(info.get("backup_id") or "")
         if not backup_id:

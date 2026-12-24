@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import tempfile
 import time
 import zipfile
@@ -30,9 +31,15 @@ def _atomic_copy_file(src: Path, dst: Path) -> None:
     fd, tmp_name = tempfile.mkstemp(
         dir=str(dst.parent), prefix=f".{dst.name}.", suffix=".tmp"
     )
-    os.close(fd)
     try:
-        shutil.copy2(src, tmp_name)
+        with os.fdopen(fd, "wb") as dst_fh, open(src, "rb") as src_fh:
+            shutil.copyfileobj(src_fh, dst_fh, length=65536)
+            dst_fh.flush()
+            os.fsync(dst_fh.fileno())
+        try:
+            shutil.copystat(src, tmp_name)
+        except OSError:
+            pass
         last_err: Exception | None = None
         for attempt in range(4):
             try:
@@ -54,6 +61,31 @@ def _atomic_copy_file(src: Path, dst: Path) -> None:
         except OSError:
             pass
         raise
+
+
+def _copy_sqlite_consistent(src: Path, dst: Path) -> None:
+    """Copy a SQLite DB consistently (capturing WAL pages) with shutil.copy2 fallback."""
+    src_conn: sqlite3.Connection | None = None
+    dst_conn: sqlite3.Connection | None = None
+    try:
+        src_uri = f"file:{src.resolve().as_posix()}?mode=ro"
+        src_conn = sqlite3.connect(src_uri, uri=True, timeout=5.0)
+        dst_conn = sqlite3.connect(str(dst), timeout=5.0)
+        src_conn.backup(dst_conn)
+        dst_conn.commit()
+    except (sqlite3.Error, OSError):
+        if dst_conn is not None:
+            dst_conn.close()
+            dst_conn = None
+        if src_conn is not None:
+            src_conn.close()
+            src_conn = None
+        shutil.copy2(src, dst)
+    finally:
+        if dst_conn is not None:
+            dst_conn.close()
+        if src_conn is not None:
+            src_conn.close()
 
 
 class BackupManager:
@@ -95,7 +127,10 @@ class BackupManager:
                 safe_name = f"{idx:02d}_{client_id}_{orig_path.name}"
                 if orig_path.exists() and orig_path.is_file():
                     dst = snap_dir / safe_name
-                    shutil.copy2(orig_path, dst)
+                    if orig_path.suffix.lower() == ".db":
+                        _copy_sqlite_consistent(orig_path, dst)
+                    else:
+                        shutil.copy2(orig_path, dst)
                     digest = _sha256_file(dst)
                     entries.append(
                         BackupFileEntry(

@@ -470,17 +470,13 @@ class SyncEngine:
                 self._clear_journal()
 
         all_results = results + skipped_results
-        if any_fail and any_ok:
+        skipped_failed = any(not r.success for r in skipped_results)
+        if (any_fail or skipped_failed) and any_ok:
             status_str = "partial"
-        elif any_fail:
+        elif any_fail or skipped_failed:
             status_str = "failed"
-        elif any_ok:
-            status_str = "success"
         else:
             status_str = "success"
-
-        if not target_adapters and any(not r.success for r in skipped_results):
-            status_str = "failed"
 
         if any_ok and not any_fail:
             try:

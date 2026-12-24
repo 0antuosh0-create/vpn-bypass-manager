@@ -61,7 +61,11 @@ def _apply_pending_exceptions_file(v2rayn_dir: Path, exceptions_file: Path | Non
         clean_domains = {str(x).strip().lower() for x in payload.get("domains_to_clean", []) if str(x).strip()}
 
         gui_cfg = json.loads(gui_cfg_path.read_text(encoding="utf-8-sig"))
-        sys_item = gui_cfg.setdefault("SystemProxyItem", {})
+        if not isinstance(gui_cfg, dict):
+            return ""
+        if not isinstance(gui_cfg.get("SystemProxyItem"), dict):
+            gui_cfg["SystemProxyItem"] = {}
+        sys_item = gui_cfg["SystemProxyItem"]
         raw_exc = str(sys_item.get("SystemProxyExceptions") or "")
         items = [x.strip() for x in raw_exc.split(";") if x.strip()]
 
