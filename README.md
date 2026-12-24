@@ -14,7 +14,7 @@
 
 </div>
 
-VPN Bypass Manager lets you manage **Arman VPN** and **v2rayN (Xray Core)** bypass rules and download-manager routing from a clean, minimalist Persian RTL interface — without manually editing JSON configs or SQLite databases.
+VPN Bypass Manager lets you manage **Arman VPN**, **v2rayN**, and **PattN** (Xray / Aether Core) bypass rules and download-manager routing from a clean, minimalist Persian RTL interface — without manually editing JSON configs or SQLite databases.
 
 ## Screenshots
 
@@ -33,8 +33,8 @@ VPN Bypass Manager lets you manage **Arman VPN** and **v2rayN (Xray Core)** bypa
 - **Calm Minimalist Interface:** Quiet monochrome Dark & Light themes with crisp 1 px hairlines, restrained sage-emerald accents, bundled **Vazirmatn** typography, and **Microsoft Fluent System Icons** (MIT) — zero decorative glows, gradients, or visual clutter.
 - **Interactive Network Topology & Zero-Shift Inspector:** Clean 4-column split-tunnel diagram distinguishing *confirmed* vs. *inferred* links, hover/click path highlighting, arrow-key navigation, `Esc`/`R` shortcuts, contextual quick-actions (copy value, filter logs, jump to rules/clients), and a locked `264×408` scrollable Inspector (`0 px` layout shift).
 - **Domain Bypass Management:** Add, edit, toggle, search, filter, batch-add, and import/export (`JSON` / `.txt`) domain rules with normalization, validation, and duplicate/subdomain-overlap detection.
-- **Download Traffic Routing:** Explicit **VPN ON / Direct** control for download managers (`IDM`, `FDM`, `qBittorrent`, `JDownloader`, `aria2`, etc.), optional download mirror domains, and BitTorrent protocol routing on v2rayN/Xray without breaking explicit domain bypass rules. See [docs/DOWNLOAD_ROUTING.md](docs/DOWNLOAD_ROUTING.md).
-- **Safe Synchronization & Scoped UAC Restart:** Detects drift between `registry.json`, Arman VPN, and v2rayN; creates SHA-256 verified backups before every write; validates Xray configs via `xray.exe run -test`; verifies changes after sync; and restarts elevated `v2rayN` via Windows UAC only when you explicitly confirm.
+- **Download Traffic Routing:** Explicit **VPN ON / Direct** control for download managers (`IDM`, `FDM`, `qBittorrent`, `JDownloader`, `aria2`, etc.), optional download mirror domains, and BitTorrent protocol routing on v2rayN/PattN without breaking explicit domain bypass rules. See [docs/DOWNLOAD_ROUTING.md](docs/DOWNLOAD_ROUTING.md).
+- **Safe Synchronization & Scoped UAC Restart:** Detects drift between `registry.json`, Arman VPN, v2rayN, and PattN; creates SHA-256 verified backups before every write; validates Xray configs via `xray.exe run -test`; verifies changes after sync; and restarts elevated `v2rayN` or `PattN` via Windows UAC only when you explicitly confirm.
 - **Intelligent First-Run Setup Wizard:** Read-only multi-signal system discovery checking OS environment, physical vs. virtual/TUN adapters (`winreg` metadata), installed VPN clients, Xray Core, and download managers, with manual folder selection and secret-free diagnostic export.
 - **Live Traffic Monitoring:** Lightweight `psutil` + `winreg` adapter classification clearly distinguishing *measured* tunnel throughput from *estimated* direct throughput.
 - **Backups & Crash Recovery:** Timestamped SHA-256 snapshots, baseline preservation, Undo Latest, per-client restore, ZIP export, and interrupted-operation recovery journal. See [docs/BACKUP_AND_RECOVERY.md](docs/BACKUP_AND_RECOVERY.md).
@@ -44,8 +44,9 @@ VPN Bypass Manager lets you manage **Arman VPN** and **v2rayN (Xray Core)** bypa
 
 | Client | Domain Bypass | Process / Download Routing | Notes |
 | --- | :---: | :---: | --- |
-| **Arman VPN** | Yes (REST API / `config.json`) | Yes (TUN bypass programs) | Keeps `routing.region = ""` so unrelated sites stay on VPN |
+| **Arman VPN** | Yes (REST API / `config.json`) | Yes (`tun.programs` v2 objects) | Keeps `routing.region = ""` so unrelated sites stay on VPN; auto-migrates legacy string entries |
 | **v2rayN (Xray Core)** | Yes (`guiNDB.db` active profile) | Yes (process + BitTorrent rules) | Validated via `xray.exe run -test`; restart required for live reload |
+| **PattN (Aether / Xray Core)** | Yes (`guiNDB.db` active profile) | Yes (process + BitTorrent rules) | Supports `RuleVersion`/`FinalOutboundTag` schema; isolated from v2rayN when both are installed |
 | **Happ, Karing, Lantern, V2RayDAR, WireSock** | Read-only detection | Read-only detection | Detected accurately without modifying configs |
 
 ---
@@ -54,11 +55,11 @@ VPN Bypass Manager lets you manage **Arman VPN** and **v2rayN (Xray Core)** bypa
 
 ### Option 1: Windows Installer (Recommended)
 
-1. Download **`VPNBypassManager-Setup-1.0.1.exe`** and **`SHA256SUMS.txt`** from the [latest release](https://github.com/0antuosh0-create/vpn-bypass-manager/releases/latest).
+1. Download **`VPNBypassManager-Setup-1.0.2.exe`** and **`SHA256SUMS.txt`** from the [latest release](https://github.com/0antuosh0-create/vpn-bypass-manager/releases/latest).
 2. Verify the SHA-256 checksum in PowerShell:
 
    ```powershell
-   Get-FileHash .\VPNBypassManager-Setup-1.0.1.exe -Algorithm SHA256
+   Get-FileHash .\VPNBypassManager-Setup-1.0.2.exe -Algorithm SHA256
    Get-Content .\SHA256SUMS.txt
    ```
 
@@ -67,7 +68,7 @@ VPN Bypass Manager lets you manage **Arman VPN** and **v2rayN (Xray Core)** bypa
 
 ### Option 2: Portable ZIP
 
-Download **`VPNBypassManager-Portable-1.0.1.zip`**, verify its SHA-256 hash against `SHA256SUMS.txt`, extract anywhere, and run `VPNBypassManager.exe`.
+Download **`VPNBypassManager-Portable-1.0.2.zip`**, verify its SHA-256 hash against `SHA256SUMS.txt`, extract anywhere, and run `VPNBypassManager.exe`.
 
 > **Windows SmartScreen Note:** Public open-source builds are currently **unsigned** (no OV/EV code-signing certificate). Windows SmartScreen may display an *"Unknown publisher"* prompt on first launch. You can verify the release checksum against `SHA256SUMS.txt`, inspect the GitHub Actions workflow logs, or build directly from source below.
 
@@ -82,7 +83,7 @@ Open **Settings → Apps → Installed apps → VPN Bypass Manager → Uninstall
 ```text
 src/vpn_bypass_manager/
 ├── app.py                   # Entry point, single-instance guard, --smoke-check
-├── adapters/                # Client integrations (base, arman_vpn, v2rayn, readonly)
+├── adapters/                # Client integrations (base, arman_vpn, v2rayn, pattn, readonly)
 ├── core/                    # Registry, sync engine, backup manager, topology,
 │                            # discovery, traffic monitor, verifier, diagnostics
 └── ui/
@@ -145,7 +146,7 @@ pyinstaller VPNBypassManager.spec --noconfirm --clean
 
 - Subtracting VPN/TUN byte counters from physical NIC byte counters produces an **estimate** affected by TLS/VLESS/WireGuard encapsulation overhead (typically 2–8%).
 - Per-process real-time byte counters require kernel ETW/WFP tracing (not implemented).
-- BitTorrent protocol routing applies to v2rayN/Xray; Arman VPN routes download managers by executable name.
+- BitTorrent protocol routing applies to v2rayN/PattN (Xray); Arman VPN routes download managers by executable name.
 - Browser-initiated downloads cannot be separated from regular HTTPS browsing solely by process name; use a download manager or optional mirror domains for selective routing.
 
 ## Documentation

@@ -2,6 +2,19 @@
 
 All notable changes to **VPN Bypass Manager** are documented in this file.
 
+## [1.0.2] — 2026-12-24
+
+### Added
+- **Full PattN Support (`adapters/pattn.py`):** Dedicated adapter for **PattN** (v8.0.6-P51+ fork of v2rayN bundling `aether.exe` and `p-xray-p.exe`) with isolated auto-discovery, domain bypass, download routing, BitTorrent drift/verification, backup/restore, topology mapping, Settings folder picker, and allowlisted UAC restart (`--exe-name PattN.exe`).
+- **Regression Tests (`tests/test_pattn_adapter.py`, `tests/test_arman_adapter.py`):** Coverage for PattN `RoutingItem` schema (`RuleVersion`/`FinalOutboundTag`), elevated exclusive vs. shared core matching, stopped-vs-connected topology honesty, and Arman VPN v2/v3 `tun.programs` edge cases.
+
+### Fixed
+- **Arman VPN v1.0.24 `tun.programs` Schema Crash (`adapters/arman_vpn.py`):** Emitted `{"name": exe}` `config.TunProgram` objects (instead of plain strings) for `version >= 2` configs, auto-migrated legacy string entries, deduplicated mixed string/dict entries, skipped empty/whitespace entries, and guarded against `null` `routing`/`tun` JSON sections.
+- **v2rayN vs. PattN Process & Core Isolation (`adapters/v2rayn.py`):** Prevented unreadable elevated `xray.exe` processes from falsely marking a sibling fork as connected while still recognizing fork-exclusive cores (`aether.exe`, `p-xray-p.exe`), and scoped `_config_newer_than_running_core()` to each install's directory.
+- **Built-in BitTorrent Rule Verification (`adapters/v2rayn.py`, `core/sync_engine.py`):** Added `has_managed_bittorrent_rule()` so PattN's built-in non-managed BitTorrent rule never triggers a false post-sync verification failure in VPN download mode.
+- **Network Topology Dual-Fork Honesty (`core/topology.py`):** Stopped linking idle/stopped clients to another client's active `xray_tun` adapter, and downgraded confidence to `inferred` when both v2rayN and PattN are connected on TUN simultaneously.
+- **Consistent Multi-Client Copy & Verification Messages:** Updated hardcoded `v2rayN` messages in `verify_domain()`, restart banner status, Settings, Downloads, Clients, Overview, Discovery, and Setup Wizard to reflect `PattN` accurately.
+
 ## [1.0.1] — 2026-12-24
 
 ### Changed
