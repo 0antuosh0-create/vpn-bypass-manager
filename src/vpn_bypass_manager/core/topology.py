@@ -518,7 +518,7 @@ def build_topology_snapshot(
     confirmed_cnt = sum(1 for e in edges if e.confidence == "confirmed")
     inferred_cnt = sum(1 for e in edges if e.confidence == "inferred")
     summary_text = (
-        f"{fa_num(len(nodes))} گره · {fa_num(confirmed_cnt)} ارتباط تأییدشده · {fa_num(inferred_cnt)} استنباط‌شده"
+        f"{fa_num(len(nodes))} گره  •  {fa_num(confirmed_cnt)} تأییدشده  •  {fa_num(inferred_cnt)} استنباط‌شده"
     )
     return TopologySnapshot(
         nodes=nodes,

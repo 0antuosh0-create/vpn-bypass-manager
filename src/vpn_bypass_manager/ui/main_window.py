@@ -312,14 +312,14 @@ class MainWindow(QMainWindow):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        # Sidebar (explicitly anchored on the right edge for natural Persian RTL)
+        # Sidebar (explicitly anchored on the right edge, 8px spacing rhythm)
         sidebar = QFrame()
         sidebar.setObjectName("Sidebar")
         sidebar.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        sidebar.setFixedWidth(220)
+        sidebar.setFixedWidth(228)
         sb_lay = QVBoxLayout(sidebar)
-        sb_lay.setContentsMargins(10, 14, 10, 10)
-        sb_lay.setSpacing(2)
+        sb_lay.setContentsMargins(12, 16, 12, 12)
+        sb_lay.setSpacing(4)
 
         brand_row = QHBoxLayout()
         brand_row.setContentsMargins(4, 0, 4, 8)
@@ -382,10 +382,10 @@ class MainWindow(QMainWindow):
 
         self.topbar = QFrame()
         self.topbar.setObjectName("TopBar")
-        self.topbar.setFixedHeight(50)
+        self.topbar.setFixedHeight(56)
         tb_lay = QHBoxLayout(self.topbar)
-        tb_lay.setContentsMargins(18, 0, 18, 0)
-        tb_lay.setSpacing(10)
+        tb_lay.setContentsMargins(24, 0, 24, 0)
+        tb_lay.setSpacing(8)
 
         self.activity = QProgressBar()
         self.activity.setRange(0, 0)
