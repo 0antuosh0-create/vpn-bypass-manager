@@ -127,9 +127,10 @@ def test_arman_tun_programs_sync_both_modes_and_preserves_user_entries(tmp_path)
     ud.mkdir()
     (ud / "config.json").write_text(
         json.dumps({
+            "version": 2,
             "routing": {"enabled": True, "region": "", "direct": ["geoip:private"]},
             "system_proxy": {"mode": "tun"},
-            "tun": {"programs": ["UserCustomTool.exe"]},
+            "tun": {"programs": ["UserCustomTool.exe"]},  # legacy string should auto-migrate
         }),
         encoding="utf-8",
     )
@@ -141,13 +142,14 @@ def test_arman_tun_programs_sync_both_modes_and_preserves_user_entries(tmp_path)
     arman = ArmanVpnAdapter(user_data_dir=ud)
     engine = SyncEngine(reg, bm, adapters=[arman])
 
-    # Switch to direct mode for downloads
+    # Switch to direct mode for downloads (v2 schema emits TunProgram objects)
     reg.set_download_mode("direct")
     _bak, results = engine.sync_all("direct downloads")
     assert results[0].success
     cfg = json.loads((ud / "config.json").read_text(encoding="utf-8"))
-    assert "UserCustomTool.exe" in cfg["tun"]["programs"]
-    assert "IDMan.exe" in cfg["tun"]["programs"]
+    assert {"name": "UserCustomTool.exe"} in cfg["tun"]["programs"]
+    assert {"name": "IDMan.exe"} in cfg["tun"]["programs"]
+    assert all(isinstance(e, dict) and "name" in e for e in cfg["tun"]["programs"])
     assert "domain:ems.sbu.ac.ir" in cfg["routing"]["direct"]
     assert "domain:soft98.ir" in cfg["routing"]["direct"]
     assert any("BitTorrent" in w for w in results[0].warnings)
@@ -157,7 +159,7 @@ def test_arman_tun_programs_sync_both_modes_and_preserves_user_entries(tmp_path)
     _bak2, results2 = engine.sync_all("vpn downloads")
     assert results2[0].success
     cfg2 = json.loads((ud / "config.json").read_text(encoding="utf-8"))
-    assert cfg2["tun"]["programs"] == ["UserCustomTool.exe"]  # user entry preserved!
+    assert cfg2["tun"]["programs"] == [{"name": "UserCustomTool.exe"}]  # user entry preserved & migrated!
     assert "domain:ems.sbu.ac.ir" in cfg2["routing"]["direct"]  # user domain preserved!
     assert "domain:soft98.ir" not in cfg2["routing"]["direct"]  # download domain removed!
 

@@ -363,19 +363,30 @@ class ArmanVpnAdapter(VpnClientAdapter):
 
         tun = cfg.setdefault("tun", {})
         existing_programs = tun.get("programs") if isinstance(tun.get("programs"), list) else []
+        try:
+            cfg_version = int(cfg.get("version", 1) or 1)
+        except (TypeError, ValueError):
+            cfg_version = 1
+        use_program_objects = cfg_version >= 2 or any(isinstance(e, dict) for e in existing_programs)
+
         preserved_programs: list[Any] = []
         for entry in existing_programs:
             ename = _extract_program_name(entry)
             if ename and ename in apps_to_remove:
                 continue
-            preserved_programs.append(entry)
+            if use_program_objects and isinstance(entry, str) and entry.strip():
+                # Auto-migrate legacy string entries to Arman VPN v2 TunProgram objects
+                preserved_programs.append({"name": entry.strip()})
+            else:
+                preserved_programs.append(entry)
 
-        # Preserve existing element style if user already has entries in tun.programs
         new_programs = list(preserved_programs)
+        existing_names = {_extract_program_name(e) for e in new_programs}
         for app in desired_apps:
-            if app.exe_name.lower() in {_extract_program_name(e) for e in new_programs}:
+            if app.exe_name.lower() in existing_names:
                 continue
-            new_programs.append(app.exe_name)
+            new_programs.append({"name": app.exe_name} if use_program_objects else app.exe_name)
+            existing_names.add(app.exe_name.lower())
 
         if existing_programs or desired_apps or prev_app_names:
             tun["programs"] = new_programs

@@ -126,3 +126,35 @@ def test_arman_live_api_and_verification(tmp_path):
         assert ver.unrelated_via_vpn is True
     finally:
         srv.shutdown()
+
+
+def test_arman_v2_tun_programs_uses_object_schema_and_migrates_strings(tmp_path):
+    from vpn_bypass_manager.core.models import DownloadAppRule
+
+    ud = tmp_path / "user-data"
+    ud.mkdir()
+    cfg_path = ud / "config.json"
+    cfg_path.write_text(
+        json.dumps({
+            "version": 2,
+            "routing": {"enabled": True, "region": "", "direct": ["geoip:private"]},
+            "system_proxy": {"mode": "tun"},
+            "tun": {"programs": ["LegacyApp.exe", {"name": "KeepObj.exe", "enabled": False}]},
+        }),
+        encoding="utf-8",
+    )
+    adapter = ArmanVpnAdapter(user_data_dir=ud)
+    res = adapter.apply_rules(
+        enabled_rules=[DomainRule(domain="sbu.ac.ir")],
+        previously_managed=set(),
+        download_apps=[DownloadAppRule(exe_name="IDMan.exe", enabled=True)],
+        previously_managed_apps=set(),
+    )
+    assert res.success
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    assert cfg["tun"]["programs"] == [
+        {"name": "LegacyApp.exe"},
+        {"name": "KeepObj.exe", "enabled": False},
+        {"name": "IDMan.exe"},
+    ]
+    assert adapter.read_bypass_programs() == ["legacyapp.exe", "keepobj.exe", "idman.exe"]
