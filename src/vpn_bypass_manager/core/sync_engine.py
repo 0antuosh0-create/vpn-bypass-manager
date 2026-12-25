@@ -27,6 +27,16 @@ from vpn_bypass_manager.core.registry import DomainRegistry, atomic_write_json
 logger = logging.getLogger("vpn_bypass_manager.sync")
 
 
+def detect_dual_tun_conflicts(statuses: list[ClientStatus]) -> list[str]:
+    """Return display names of clients simultaneously connected in TUN mode (empty if < 2)."""
+    active_tun = [
+        s.display_name
+        for s in statuses
+        if s.installed and s.connected and (s.active_mode or "").upper() == "TUN"
+    ]
+    return active_tun if len(active_tun) >= 2 else []
+
+
 class SyncEngine:
     """Coordinates registry state, backups, crash recovery journal, download routing, and adapters."""
 

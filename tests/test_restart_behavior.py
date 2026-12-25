@@ -151,3 +151,17 @@ def test_real_diff_flags_restart_until_core_reloads_and_sync_skips_empty_backup(
         state["pid"] = 999
         state["start"] = 2000.0
         assert ad.get_status(managed_domains={"sbu.ac.ir", "digikala.com"}).restart_required is False
+
+
+def test_detect_dual_tun_conflicts() -> None:
+    from vpn_bypass_manager.core.models import ClientStatus
+    from vpn_bypass_manager.core.sync_engine import detect_dual_tun_conflicts
+
+    v2_tun = ClientStatus("v2rayn", "v2rayN", installed=True, running=True, connected=True, supports_domain_bypass=True, active_mode="TUN")
+    pt_tun = ClientStatus("pattn", "PattN", installed=True, running=True, connected=True, supports_domain_bypass=True, active_mode="TUN")
+    pt_sys = ClientStatus("pattn", "PattN", installed=True, running=True, connected=True, supports_domain_bypass=True, active_mode="System Proxy")
+    ar_off = ClientStatus("arman_vpn", "Arman VPN", installed=True, running=False, connected=False, supports_domain_bypass=True, active_mode="TUN")
+
+    assert detect_dual_tun_conflicts([v2_tun, ar_off]) == []
+    assert detect_dual_tun_conflicts([v2_tun, pt_sys]) == []
+    assert detect_dual_tun_conflicts([v2_tun, pt_tun, ar_off]) == ["v2rayN", "PattN"]

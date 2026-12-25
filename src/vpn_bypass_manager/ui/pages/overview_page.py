@@ -348,8 +348,15 @@ class OverviewPage(QWidget):
         else:
             self._m_restart.set_value("نیاز نیست", "ok", "هسته‌های فعال به‌روز هستند")
 
-        # Attention banner for warnings / restart / drift
+        # Attention banner for warnings / dual-TUN conflict / restart / drift
+        from vpn_bypass_manager.core.sync_engine import detect_dual_tun_conflicts
+
         warn_lines: list[str] = []
+        tun_conflicts = detect_dual_tun_conflicts(statuses)
+        if tun_conflicts:
+            warn_lines.append(
+                f"تداخل احتمالی تونل TUN: {' و '.join(tun_conflicts)} هم‌زمان متصل هستند؛ برای جلوگیری از قطع یا نشت DNS، فقط یکی را فعال نگه دارید."
+            )
         for s in supported_installed:
             for w in s.warnings:
                 warn_lines.append(f"{s.display_name}: {w}")
@@ -359,14 +366,17 @@ class OverviewPage(QWidget):
                     f"{d.display_name}: {fa_num(len(d.missing_domains))} دامنه جاافتاده ({', '.join(d.missing_domains[:3])})"
                 )
         if warn_lines or restart_clients:
-            self.attn_title.setText(
-                "راه‌اندازی مجدد برای اعمال تغییرات لازم است" if restart_clients else "مواردی نیازمند بررسی است"
-            )
+            if tun_conflicts:
+                self.attn_title.setText("تداخل هم‌زمان تونل‌های TUN")
+            elif restart_clients:
+                self.attn_title.setText("پس از پایان ویرایش‌ها راه‌اندازی مجدد کنید")
+            else:
+                self.attn_title.setText("مواردی نیازمند بررسی است")
             self.attn_body.setText("\n".join(warn_lines[:4]))
             fork_restarts = [s for s in restart_clients if s.client_id in ("v2rayn", "pattn")]
             if fork_restarts:
                 self._attn_restart_client_id = fork_restarts[0].client_id
-                self.attn_restart_btn.setText(f"راه‌اندازی مجدد {fork_restarts[0].display_name} (UAC)")
+                self.attn_restart_btn.setText(f"اعمال و راه‌اندازی مجدد {fork_restarts[0].display_name}")
             self.attn_restart_btn.setVisible(bool(fork_restarts))
             self.attn_frame.show()
         else:

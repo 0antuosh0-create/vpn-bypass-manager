@@ -84,6 +84,9 @@ class ClientsPage(QWidget):
             self.cards_lay.addStretch()
             return
         # Sort: supported installed first, then other installed, then not installed
+        from vpn_bypass_manager.core.sync_engine import detect_dual_tun_conflicts
+
+        tun_conflict_names = set(detect_dual_tun_conflicts(statuses))
         ordered = sorted(
             statuses,
             key=lambda s: (
@@ -121,6 +124,14 @@ class ClientsPage(QWidget):
             else:
                 if s.connected:
                     top.addWidget(make_badge(f"متصل ({s.active_mode or 'TUN'})", "ok"))
+                    if s.display_name in tun_conflict_names and (s.active_mode or "").upper() == "TUN":
+                        top.addWidget(
+                            make_badge(
+                                "تداخل TUN",
+                                "warn",
+                                tooltip="بیش از یک کلاینت VPN هم‌زمان در حالت TUN متصل است؛ این موضوع می‌تواند باعث تداخل مسیر پیش‌فرض یا نشت DNS شود.",
+                            )
+                        )
                 elif s.running:
                     top.addWidget(
                         make_badge(
