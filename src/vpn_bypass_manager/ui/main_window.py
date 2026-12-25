@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QEvent, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -532,14 +532,14 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+T"), self).activated.connect(self._toggle_theme)
         QShortcut(QKeySequence("Ctrl+,"), self).activated.connect(lambda: self.switch_page(6))
 
-        # Calm 2.0s zero-subprocess traffic monitor (pauses when hidden/minimized/away from Overview)
+        # Calm 2.0s zero-subprocess traffic monitor (strictly stopped when hidden/minimized/away from Overview)
         self._traffic_timer = QTimer(self)
         self._traffic_timer.setInterval(2000)
         self._traffic_timer.timeout.connect(self._on_traffic_tick)
-        self._traffic_timer.start()
 
         self.apply_theme(self.registry.settings.theme)
         self.switch_page(0)
+        self._sync_traffic_timer_state()
         self._on_traffic_tick()
         self.tb_status_lbl.setText(
             f"قوانین فعال: {fa_num(len(self.registry.enabled_rules()))} — در حال بررسی کلاینت‌ها…"
@@ -651,10 +651,42 @@ class MainWindow(QMainWindow):
             if self._closing:
                 QTimer.singleShot(0, self.close)
 
+    def _sync_traffic_timer_state(self) -> None:
+        """Stop traffic polling completely when hidden in System Tray, minimized, or off Overview."""
+        if not hasattr(self, "_traffic_timer"):
+            return
+        should_run = (
+            not self._closing
+            and self.isVisible()
+            and not self.isMinimized()
+            and self.stack.currentWidget() is self.overview_page
+        )
+        if should_run and not self._traffic_timer.isActive():
+            self._traffic_timer.start()
+        elif not should_run and self._traffic_timer.isActive():
+            self._traffic_timer.stop()
+
+    def hideEvent(self, event) -> None:  # type: ignore[override]
+        super().hideEvent(event)
+        self._sync_traffic_timer_state()
+
+    def showEvent(self, event) -> None:  # type: ignore[override]
+        super().showEvent(event)
+        self._sync_traffic_timer_state()
+        if hasattr(self, "_traffic_timer") and self._traffic_timer.isActive():
+            self._on_traffic_tick()
+
+    def changeEvent(self, event) -> None:  # type: ignore[override]
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            self._sync_traffic_timer_state()
+
     def _on_traffic_tick(self) -> None:
         if self._closing or self.isMinimized() or not self.isVisible():
+            self._sync_traffic_timer_state()
             return
         if self.stack.currentWidget() is not self.overview_page:
+            self._sync_traffic_timer_state()
             return
         try:
             sample = self.traffic_monitor.sample()
@@ -863,6 +895,7 @@ class MainWindow(QMainWindow):
             new_btn.set_icon(self._get_cached_nav_icon(theme_name, new_icon, True), 18)
         if prev_idx != index and current is not None:
             animate_page_fade(current)
+        self._sync_traffic_timer_state()
 
     def _on_manual_refresh(self) -> None:
         self.refresh_all()

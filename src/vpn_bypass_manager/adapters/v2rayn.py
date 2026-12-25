@@ -287,6 +287,33 @@ class V2RayNAdapter(VpnClientAdapter):
         # Tracks {(core_pid, start_time), ...} that were running when we last wrote a real routing diff.
         # Auto-clears the moment the core reloads or restarts (PID or start_time changes).
         self._dirty_core_snapshot: frozenset[tuple[int, int]] | None = None
+        # Lightweight (mtime_ns, size)-keyed read caches (auto-invalidate on any DB/WAL/config change)
+        self._routing_row_cache: tuple[tuple, tuple[str, str, int, list[dict[str, Any]]] | None] | None = None
+        self._gui_cfg_cache: tuple[tuple, dict[str, Any] | None] | None = None
+        self._profiles_cache: tuple[tuple, list[ProfileSummary]] | None = None
+
+    def _invalidate_read_caches(self) -> None:
+        self._routing_row_cache = None
+        self._gui_cfg_cache = None
+        self._profiles_cache = None
+
+    @staticmethod
+    def _file_stat_key(path: Path | None) -> tuple[str, int, int] | None:
+        if path is None:
+            return None
+        try:
+            st = path.stat()
+            return (str(path), int(st.st_mtime_ns), int(st.st_size))
+        except OSError:
+            return None
+
+    def _db_stat_key(self) -> tuple | None:
+        db_key = self._file_stat_key(self.db_path)
+        if db_key is None:
+            return None
+        wal_path = Path(f"{self.db_path}-wal") if self.db_path is not None else None
+        wal_key = self._file_stat_key(wal_path)
+        return (db_key, wal_key)
 
     @property
     def base_dir(self) -> Path | None:
@@ -326,14 +353,24 @@ class V2RayNAdapter(VpnClientAdapter):
         return targets
 
     def _read_gui_config(self) -> dict[str, Any] | None:
-        if not self.gui_config_path or not self.gui_config_path.exists():
+        if not self.gui_config_path:
+            self._gui_cfg_cache = None
             return None
+        stat_key = self._file_stat_key(self.gui_config_path)
+        if stat_key is None:
+            self._gui_cfg_cache = None
+            return None
+        if self._gui_cfg_cache is not None and self._gui_cfg_cache[0] == stat_key:
+            return self._gui_cfg_cache[1]
         try:
             with open(self.gui_config_path, "r", encoding="utf-8-sig") as fh:
                 data = json.load(fh)
-            return data if isinstance(data, dict) else None
+            parsed = data if isinstance(data, dict) else None
+            self._gui_cfg_cache = (stat_key, parsed)
+            return parsed
         except (OSError, json.JSONDecodeError, ValueError) as exc:
             logger.warning("Failed reading %s guiNConfig.json: %s", self.display_name, exc)
+            self._gui_cfg_cache = None
             return None
 
     def _read_bin_config(self) -> dict[str, Any] | None:
@@ -348,22 +385,34 @@ class V2RayNAdapter(VpnClientAdapter):
             return None
 
     def _read_active_routing_row(self) -> tuple[str, str, int, list[dict[str, Any]]] | None:
-        if not self.db_path or not self.db_path.exists():
+        if not self.db_path:
+            self._routing_row_cache = None
             return None
+        stat_key = self._db_stat_key()
+        if stat_key is None:
+            self._routing_row_cache = None
+            return None
+        if self._routing_row_cache is not None and self._routing_row_cache[0] == stat_key:
+            return self._routing_row_cache[1]
         conn: sqlite3.Connection | None = None
         try:
-            conn = sqlite3.connect(str(self.db_path), timeout=5.0)
+            uri = f"{self.db_path.resolve().as_uri()}?mode=ro"
+            conn = sqlite3.connect(uri, uri=True, timeout=5.0)
             row = conn.execute(
                 "SELECT id, remarks, ruleNum, ruleSet FROM RoutingItem WHERE isActive=1 LIMIT 1"
             ).fetchone()
             if not row:
+                self._routing_row_cache = (stat_key, None)
                 return None
             parsed_rules = json.loads(row[3] or "[]")
             if not isinstance(parsed_rules, list):
                 parsed_rules = []
-            return str(row[0]), str(row[1]), int(row[2] or 0), parsed_rules
-        except (sqlite3.Error, json.JSONDecodeError, ValueError) as exc:
+            result = (str(row[0]), str(row[1]), int(row[2] or 0), parsed_rules)
+            self._routing_row_cache = (stat_key, result)
+            return result
+        except (sqlite3.Error, json.JSONDecodeError, ValueError, OSError) as exc:
             logger.warning("Failed reading active RoutingItem from guiNDB.db: %s", exc)
+            self._routing_row_cache = None
             return None
         finally:
             if conn is not None:
@@ -466,9 +515,16 @@ class V2RayNAdapter(VpnClientAdapter):
                 conn.close()
 
     def list_available_profiles(self, timeout_s: float = 1.5) -> list[ProfileSummary]:
-        """Read secret-free ProfileItem + SubItem metadata read-only in a single SQLite pass."""
-        if not self.db_path or not self.db_path.exists():
+        """Read secret-free ProfileItem + SubItem metadata read-only in a single SQLite pass (stat-cached)."""
+        if not self.db_path:
+            self._profiles_cache = None
             return []
+        stat_key = self._db_stat_key()
+        if stat_key is None:
+            self._profiles_cache = None
+            return []
+        if self._profiles_cache is not None and self._profiles_cache[0] == stat_key:
+            return list(self._profiles_cache[1])
         conn: sqlite3.Connection | None = None
         try:
             uri = f"{self.db_path.resolve().as_uri()}?mode=ro"
@@ -518,7 +574,8 @@ class V2RayNAdapter(VpnClientAdapter):
                 )
             )
         profiles.sort(key=lambda p: (p.sub_sort, p.sub_name.lower(), p.remarks.lower(), p.index_id))
-        return profiles
+        self._profiles_cache = (stat_key, profiles)
+        return list(profiles)
 
     def evaluate_policy_status(
         self,
@@ -1342,6 +1399,7 @@ class V2RayNAdapter(VpnClientAdapter):
             finally:
                 if conn is not None:
                     conn.close()
+            self._invalidate_read_caches()
             modified_files.append(str(self.db_path))
 
         if bin_changed and validated_bin_cfg is not None and self.bin_config_path is not None:
@@ -1461,6 +1519,7 @@ class V2RayNAdapter(VpnClientAdapter):
             return False
         sys_item["SystemProxyExceptions"] = new_val
         atomic_write_json(self.gui_config_path, gui_cfg)
+        self._invalidate_read_caches()
         return True
 
     def verify_domain(

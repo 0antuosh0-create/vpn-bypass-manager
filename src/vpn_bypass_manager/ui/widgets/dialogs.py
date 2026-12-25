@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QSize, Qt
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -21,6 +21,9 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QVBoxLayout,
     QWidget,
 )
@@ -34,6 +37,7 @@ from vpn_bypass_manager.core.models import (
 from vpn_bypass_manager.core.registry import DomainRegistry
 from vpn_bypass_manager.core.validator import normalize_and_validate_domain, parse_domain_batch
 from vpn_bypass_manager.ui import fa_num, stage_label_fa
+from vpn_bypass_manager.ui.theme import get_palette
 from vpn_bypass_manager.ui.widgets.components import make_badge as make_badge  # re-export
 from vpn_bypass_manager.ui.widgets.components import make_rtl_label
 
@@ -292,6 +296,131 @@ class RestartConfirmDialog(QDialog):
         layout.addLayout(row)
 
 
+_ROLE_IS_HEADER = Qt.ItemDataRole.UserRole + 1
+_ROLE_HEADER_COUNT = Qt.ItemDataRole.UserRole + 2
+_ROLE_PROTO = Qt.ItemDataRole.UserRole + 3
+_ROLE_DUP_COUNT = Qt.ItemDataRole.UserRole + 4
+
+
+class _ServerListDelegate(QStyledItemDelegate):
+    """Lightweight owner-drawn delegate for PolicyDialog's server list (zero per-row QWidgets)."""
+
+    def __init__(self, theme_name: str, font_family: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._palette = get_palette(theme_name)
+        self._f_hdr = QFont(font_family) if font_family else QFont()
+        self._f_hdr.setPointSize(8)
+        self._f_hdr.setBold(True)
+        self._f_name = QFont(font_family) if font_family else QFont()
+        self._f_name.setPointSize(9)
+        self._f_badge = QFont(font_family) if font_family else QFont()
+        self._f_badge.setPointSize(7)
+        self._f_badge.setBold(True)
+
+    def paint(
+        self,
+        painter: QPainter,
+        option: QStyleOptionViewItem,
+        index,
+    ) -> None:
+        p = self._palette
+        rect = QRectF(option.rect)
+        is_header = bool(index.data(_ROLE_IS_HEADER))
+
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        if is_header:
+            hr = rect.adjusted(2.0, 2.0, -2.0, -1.0)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(p["surface_alt"]))
+            painter.drawRoundedRect(hr, 4.0, 4.0)
+            painter.setPen(QPen(QColor(p["hairline"]), 1.0))
+            painter.drawLine(hr.bottomLeft(), hr.bottomRight())
+
+            label = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
+            cnt = int(index.data(_ROLE_HEADER_COUNT) or 0)
+            # Wrap in RLI/PDI so RTL count order renders as "۳۱ سرور" even inside AlignLeft rect
+            cnt_txt = f"\u2067{fa_num(cnt)} سرور\u2069"
+
+            painter.setFont(self._f_hdr)
+            fm_cnt = QFontMetrics(self._f_badge)
+            cnt_w = fm_cnt.horizontalAdvance(f"{fa_num(cnt)} سرور") + 14.0
+
+            # RTL: header label on right, server count muted on left
+            painter.setPen(QColor(p["muted"]))
+            painter.drawText(
+                QRectF(hr.left() + cnt_w, hr.top(), hr.width() - cnt_w - 10.0, hr.height()),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter,
+                label,
+            )
+            painter.setFont(self._f_badge)
+            painter.drawText(
+                QRectF(hr.left() + 8.0, hr.top(), cnt_w, hr.height()),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter,
+                cnt_txt,
+            )
+            painter.restore()
+            return
+
+        # Server row background (hover / selected)
+        sr = rect.adjusted(1.0, 1.0, -1.0, -1.0)
+        is_selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        is_hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        if is_selected:
+            painter.setPen(QPen(QColor(p["accent_border"]), 1.0))
+            painter.setBrush(QColor(p["selection"]))
+            painter.drawRoundedRect(sr, 6.0, 6.0)
+        elif is_hover:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(p["row_hover"]))
+            painter.drawRoundedRect(sr, 6.0, 6.0)
+
+        remark = str(index.data(Qt.ItemDataRole.UserRole) or "")
+        proto = str(index.data(_ROLE_PROTO) or "")
+        dup_cnt = int(index.data(_ROLE_DUP_COUNT) or 1)
+
+        # RTL row: pills on the left, server Remarks right-aligned (with LTR char order preserved)
+        left_x = sr.left() + 10.0
+        painter.setFont(self._f_badge)
+        fm_b = QFontMetrics(self._f_badge)
+
+        def _draw_pill(text: str, bg: str, fg: str, bd: str) -> float:
+            nonlocal left_x
+            pw = float(fm_b.horizontalAdvance(text) + 14)
+            ph = 18.0
+            pr = QRectF(left_x, sr.center().y() - ph / 2.0, pw, ph)
+            painter.setPen(QPen(QColor(bd), 1.0))
+            painter.setBrush(QColor(bg))
+            painter.drawRoundedRect(pr, 4.0, 4.0)
+            painter.setPen(QColor(fg))
+            painter.drawText(pr, Qt.AlignmentFlag.AlignCenter, text)
+            left_x += pw + 6.0
+            return pw
+
+        if proto:
+            _draw_pill(proto, p["neutral_bg"], p["neutral_fg"], p["neutral_border"])
+        if dup_cnt > 1:
+            _draw_pill(f"\u2067تکراری ×{fa_num(dup_cnt)}\u2069", p["warn_bg"], p["warn_fg"], p["warn_border"])
+
+        name_rect = QRectF(left_x + 4.0, sr.top(), max(20.0, sr.right() - left_x - 16.0), sr.height())
+        painter.setFont(self._f_name)
+        painter.setPen(QColor(p["warn_fg"] if dup_cnt > 1 else p["text"]))
+        fm_n = QFontMetrics(self._f_name)
+        elided = fm_n.elidedText(remark, Qt.TextElideMode.ElideMiddle, int(name_rect.width()))
+        painter.drawText(
+            name_rect,
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter,
+            elided,
+        )
+        painter.restore()
+
+    def sizeHint(self, option: QStyleOptionViewItem, index) -> QSize:
+        if index.data(_ROLE_IS_HEADER):
+            return QSize(0, 24)
+        return QSize(0, 34)
+
+
 class PolicyDialog(QDialog):
     """Effortless 2-step grouped picker to route websites or apps via a saved v2rayN/PattN server."""
 
@@ -432,6 +561,13 @@ class PolicyDialog(QDialog):
         self.profile_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.profile_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.profile_list.setUniformItemSizes(False)
+        self.profile_list.setMouseTracking(True)
+        self._server_delegate = _ServerListDelegate(
+            registry.settings.theme,
+            font_family=self.font().family(),
+            parent=self.profile_list,
+        )
+        self.profile_list.setItemDelegate(self._server_delegate)
         self.profile_list.setMinimumWidth(480)
         self.profile_list.setFixedHeight(202)
         step2_col.addWidget(self.profile_list)
@@ -783,45 +919,6 @@ class PolicyDialog(QDialog):
         self.profile_list.blockSignals(False)
         self._update_hints()
 
-    def _make_group_header(self, label: str, count: int) -> QWidget:
-        hdr = QFrame()
-        hdr.setObjectName("GroupHeaderRow")
-        hdr.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        hl = QHBoxLayout(hdr)
-        hl.setContentsMargins(10, 2, 10, 2)
-        hl.setSpacing(6)
-        lbl = QLabel(label)
-        lbl.setObjectName("GroupHeaderLabel")
-        lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
-        cnt_lbl = QLabel(f"{fa_num(count)} سرور")
-        cnt_lbl.setObjectName("Muted")
-        hl.addWidget(lbl, 1)
-        hl.addWidget(cnt_lbl, 0)
-        return hdr
-
-    def _make_server_row(self, p: ProfileSummary) -> QWidget:
-        row = QWidget()
-        row.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        row.setAutoFillBackground(False)
-        rl = QHBoxLayout(row)
-        rl.setContentsMargins(12, 4, 12, 4)
-        rl.setSpacing(8)
-        name_lbl = QLabel(p.remarks)
-        name_lbl.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
-        name_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
-        if p.is_duplicate:
-            name_lbl.setObjectName("WarningText")
-        rl.addWidget(name_lbl, 1)
-        if p.is_duplicate:
-            dup_b = make_badge(f"تکراری ×{fa_num(p.duplicate_count)}", "warn")
-            dup_b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-            rl.addWidget(dup_b, 0)
-        proto_short = "SS" if p.protocol_label == "Shadowsocks" else p.protocol_label
-        proto_b = make_badge(proto_short, "neutral")
-        proto_b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        rl.addWidget(proto_b, 0)
-        return row
-
     def _refresh_profile_items(self) -> None:
         prev_remark = self._selected_remark_value
         query = self.profile_search.text().strip().lower()
@@ -874,18 +971,21 @@ class PolicyDialog(QDialog):
                 if show_headers:
                     h_item = QListWidgetItem(self.profile_list)
                     h_item.setFlags(Qt.ItemFlag.NoItemFlags)
-                    h_item.setSizeHint(QSize(0, 24))
-                    self.profile_list.setItemWidget(h_item, self._make_group_header(g_lbl, len(items)))
+                    h_item.setText(g_lbl)
+                    h_item.setData(_ROLE_IS_HEADER, True)
+                    h_item.setData(_ROLE_HEADER_COUNT, len(items))
                     row_idx += 1
                 for p in items:
                     item = QListWidgetItem(self.profile_list)
-                    item.setSizeHint(QSize(0, 34))
                     item.setData(Qt.ItemDataRole.UserRole, p.remarks)
+                    item.setData(_ROLE_IS_HEADER, False)
+                    proto_short = "SS" if p.protocol_label == "Shadowsocks" else p.protocol_label
+                    item.setData(_ROLE_PROTO, proto_short)
+                    item.setData(_ROLE_DUP_COUNT, p.duplicate_count)
                     item.setToolTip(
                         f"{p.remarks} ({p.protocol_label}) — {g_lbl}"
                         + (f" — تکراری ×{fa_num(p.duplicate_count)}" if p.is_duplicate else "")
                     )
-                    self.profile_list.setItemWidget(item, self._make_server_row(p))
                     if prev_remark and p.remarks == prev_remark and selected_row < 0:
                         selected_row = row_idx
                     row_idx += 1

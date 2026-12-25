@@ -575,16 +575,19 @@ class DomainsPage(QWidget):
         if not rule:
             return
         dlg = DomainEditDialog(self, rule=rule)
-        if dlg.exec() == DomainEditDialog.DialogCode.Accepted:
-            dom, inc_sub, label, enabled = dlg.values()
-            pre_snap = self.registry.to_dict()
-            try:
-                updated = self.registry.update_rule(rule_id, dom, inc_sub, label, enabled)
-                self._verify_cache.pop(rule_id, None)
-                self.refresh_table()
-                self.rules_changed.emit(f"ویرایش دامنه {updated.domain}", pre_snap)
-            except ValueError as exc:
-                QMessageBox.warning(self, "خطا در ویرایش", str(exc))
+        try:
+            if dlg.exec() == DomainEditDialog.DialogCode.Accepted:
+                dom, inc_sub, label, enabled = dlg.values()
+                pre_snap = self.registry.to_dict()
+                try:
+                    updated = self.registry.update_rule(rule_id, dom, inc_sub, label, enabled)
+                    self._verify_cache.pop(rule_id, None)
+                    self.refresh_table()
+                    self.rules_changed.emit(f"ویرایش دامنه {updated.domain}", pre_snap)
+                except ValueError as exc:
+                    QMessageBox.warning(self, "خطا در ویرایش", str(exc))
+        finally:
+            dlg.deleteLater()
 
     def _on_delete(self, rule_id: str) -> None:
         rule = self.registry.get_rule(rule_id)
@@ -607,13 +610,16 @@ class DomainsPage(QWidget):
 
     def _on_batch_add(self) -> None:
         dlg = BatchAddDialog(self)
-        if dlg.exec() != BatchAddDialog.DialogCode.Accepted:
-            return
-        tokens = dlg.parsed_domains()
-        if not tokens:
-            return
-        inc_sub = dlg.sub_check.isChecked()
-        label = dlg.label_edit.text().strip()
+        try:
+            if dlg.exec() != BatchAddDialog.DialogCode.Accepted:
+                return
+            tokens = dlg.parsed_domains()
+            if not tokens:
+                return
+            inc_sub = dlg.sub_check.isChecked()
+            label = dlg.label_edit.text().strip()
+        finally:
+            dlg.deleteLater()
         pre_snap = self.registry.to_dict()
         added = 0
         errors: list[str] = []
@@ -678,7 +684,10 @@ class DomainsPage(QWidget):
 
     def show_verify_dialog(self, domain: str, results: list[DomainVerifyResult]) -> None:
         dlg = VerifyResultsDialog(domain, results, self)
-        dlg.exec()
+        try:
+            dlg.exec()
+        finally:
+            dlg.deleteLater()
 
     # ── Quick Presets & Instant Offline Route Tester ───────────────────────
 
@@ -729,10 +738,13 @@ class DomainsPage(QWidget):
                 enabled=True,
             )
             dlg = PolicyDialog(self.registry, profiles, parent=self, policy=seed)
-            dlg.setWindowTitle(f"پک آماده: {label}")
-            if dlg.exec() != PolicyDialog.DialogCode.Accepted:
-                return
-            name, mtype, targets, remark, tclient, enabled = dlg.values()
+            try:
+                dlg.setWindowTitle(f"پک آماده: {label}")
+                if dlg.exec() != PolicyDialog.DialogCode.Accepted:
+                    return
+                name, mtype, targets, remark, tclient, enabled = dlg.values()
+            finally:
+                dlg.deleteLater()
             pre_snap = self.registry.to_dict()
             try:
                 pol = self.registry.add_policy(name, mtype, targets, remark, tclient, enabled)
@@ -969,9 +981,12 @@ class DomainsPage(QWidget):
     def _on_add_policy(self) -> None:
         profiles = self._load_profiles()
         dlg = PolicyDialog(self.registry, profiles, parent=self)
-        if dlg.exec() != PolicyDialog.DialogCode.Accepted:
-            return
-        name, mtype, targets, remark, tclient, enabled = dlg.values()
+        try:
+            if dlg.exec() != PolicyDialog.DialogCode.Accepted:
+                return
+            name, mtype, targets, remark, tclient, enabled = dlg.values()
+        finally:
+            dlg.deleteLater()
         pre_snap = self.registry.to_dict()
         try:
             pol = self.registry.add_policy(
@@ -994,9 +1009,12 @@ class DomainsPage(QWidget):
             return
         profiles = self._load_profiles()
         dlg = PolicyDialog(self.registry, profiles, parent=self, policy=pol)
-        if dlg.exec() != PolicyDialog.DialogCode.Accepted:
-            return
-        name, mtype, targets, remark, tclient, enabled = dlg.values()
+        try:
+            if dlg.exec() != PolicyDialog.DialogCode.Accepted:
+                return
+            name, mtype, targets, remark, tclient, enabled = dlg.values()
+        finally:
+            dlg.deleteLater()
         pre_snap = self.registry.to_dict()
         try:
             updated = self.registry.update_policy(
