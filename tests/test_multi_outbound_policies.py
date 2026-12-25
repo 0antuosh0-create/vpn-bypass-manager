@@ -9,6 +9,7 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 from vpn_bypass_manager.adapters.pattn import PattNAdapter
@@ -595,13 +596,15 @@ def test_subdomain_overlap_and_policy_dialog_ux_edge_cases(tmp_path: Path) -> No
     pol_sub = RoutingPolicy("Sub", "domain", ["ems.sbu.ac.ir"], "Srv")
     assert reg.find_policy_direct_overlaps(pol_sub) == ["ems.sbu.ac.ir"]
 
-    # 0 profiles -> calm empty note, no crash; DomainsPage shows بررسی‌نشده (not false missing)
+    # 0 profiles -> calm empty note + manual fallback, no crash
     dlg_empty = PolicyDialog(reg, {"v2rayn": [], "pattn": []})
     assert not dlg_empty.empty_profiles_lbl.isHidden()
+    assert not dlg_empty.manual_remark_edit.isHidden()
+    assert dlg_empty.profile_list.isHidden()
     dlg_empty.btn_type_process.setChecked(True)
     dlg_empty._on_type_changed()
     dlg_empty.targets_edit.setPlainText(r"E:\MovedFromC\god, please\REPO.exe")
-    dlg_empty.profile_combo.setEditText("Manual-Server")
+    dlg_empty.manual_remark_edit.setText("Manual-Server")
     app.processEvents()
     name, mtype, targets, remark, _client, _en = dlg_empty.values()
     assert name == "REPO.exe"  # auto-filled from path basename
@@ -610,15 +613,50 @@ def test_subdomain_overlap_and_policy_dialog_ux_edge_cases(tmp_path: Path) -> No
     assert remark == "Manual-Server"
     dlg_empty.close()
 
-    # 185 profiles -> searchable & responsive
+    # 185 profiles only in v2rayN -> smart default client is v2rayn; live QListWidget filtering works
     many = [ProfileSummary(str(i), f"Server-{i:03d}", 5, "s1", "v2rayn", duplicate_count=1) for i in range(185)]
     dlg_many = PolicyDialog(reg, {"v2rayn": many, "pattn": []})
     assert dlg_many.empty_profiles_lbl.isHidden()
+    assert dlg_many.client_combo.currentData() == "v2rayn"
+    assert not dlg_many.profile_list.isHidden()
+    assert dlg_many.unique_only_btn.isHidden()  # no duplicates -> chip stays hidden
     dlg_many.profile_search.setText("184")
     app.processEvents()
-    assert dlg_many.profile_combo.count() == 1
-    assert dlg_many.profile_combo.itemData(0) == "Server-184"
+    assert dlg_many.profile_list.count() == 1
+    assert dlg_many.profile_list.item(0).data(Qt.ItemDataRole.UserRole) == "Server-184"
+    dlg_many.profile_list.setCurrentRow(0)
+    app.processEvents()
+    assert dlg_many._current_raw_remark() == "Server-184"
     dlg_many.close()
+
+    # Both clients present with duplicates -> "فقط نام‌های یکتا" defaults ON & hides dupes;
+    # clicking a v2rayN-only server auto-selects v2rayn (zero spurious "not found in PattN" banner)
+    mixed = {
+        "v2rayn": [
+            ProfileSummary("1", "Only-V2", 5, "s1", "v2rayn", duplicate_count=1),
+            ProfileSummary("2", "Shared-Srv", 3, "s1", "v2rayn", duplicate_count=1),
+            ProfileSummary("3", "Dup-Srv", 5, "s2", "v2rayn", duplicate_count=2),
+        ],
+        "pattn": [
+            ProfileSummary("1", "Shared-Srv", 3, "s1", "pattn", duplicate_count=1),
+        ],
+    }
+    dlg_mix = PolicyDialog(reg, mixed)
+    assert dlg_mix.client_combo.currentData() == "both"
+    assert dlg_mix.unique_only_btn.isChecked()
+    visible_names = [
+        dlg_mix.profile_list.item(i).data(Qt.ItemDataRole.UserRole)
+        for i in range(dlg_mix.profile_list.count())
+    ]
+    assert visible_names == ["Only-V2", "Shared-Srv"]
+    dlg_mix.profile_list.setCurrentRow(0)  # click Only-V2
+    app.processEvents()
+    assert dlg_mix.client_combo.currentData() == "v2rayn"
+    assert dlg_mix.status_banner.isHidden()  # no spurious PattN warning!
+    dlg_mix.unique_only_btn.setChecked(False)
+    app.processEvents()
+    assert dlg_mix.profile_list.count() == 3
+    dlg_mix.close()
 
     # DomainsPage badge stays neutral when profiles map is empty (locked/missing DB)
     page = DomainsPage(reg)

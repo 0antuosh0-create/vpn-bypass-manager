@@ -485,6 +485,48 @@ def build_stylesheet(theme_name: str, font_family: str = "Vazirmatn UI") -> str:
         color: {p['text']};
         font-weight: 600;
     }}
+    QPushButton#FilterChip {{
+        background-color: transparent;
+        border: 1px solid {p['border']};
+        border-radius: 6px;
+        padding: 4px 14px;
+        min-height: 20px;
+        min-width: 108px;
+        color: {p['muted']};
+        font-size: 11px;
+        font-weight: 500;
+    }}
+    QPushButton#FilterChip:hover {{
+        border-color: {p['border_strong']};
+        color: {p['text']};
+        background-color: {p['surface_alt']};
+    }}
+    QPushButton#FilterChip:checked {{
+        background-color: {p['accent_soft']};
+        border: 1px solid {p['accent_border']};
+        color: {p['accent']};
+        font-weight: 600;
+    }}
+    QListWidget#ServerList {{
+        background-color: {p['surface']};
+        border: 1px solid {p['border']};
+        border-radius: 8px;
+        padding: 3px;
+        outline: 0;
+    }}
+    QListWidget#ServerList::item {{
+        border: 1px solid transparent;
+        border-radius: 6px;
+        padding: 0px;
+        margin: 1px 0px;
+    }}
+    QListWidget#ServerList::item:hover {{
+        background-color: {p['row_hover']};
+    }}
+    QListWidget#ServerList::item:selected {{
+        background-color: {p['selection']};
+        border: 1px solid {p['accent_border']};
+    }}
     QPushButton:focus {{
         border: 1px solid {p['focus']};
     }}

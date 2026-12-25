@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QButtonGroup,
     QCheckBox,
     QComboBox,
@@ -13,9 +14,12 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -302,9 +306,11 @@ class PolicyDialog(QDialog):
         self.profiles_by_client = profiles_by_client
         self._policy = policy
         self._user_edited_name = bool(policy and policy.name.strip())
+        self._user_overrode_client = policy is not None
+        self._selected_remark_value = policy.outbound_remark if policy else ""
         self.setWindowTitle("ویرایش سیاست چندخروجی" if policy else "افزودن سیاست چندخروجی")
         self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        self.setMinimumWidth(500)
+        self.setMinimumWidth(520)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
@@ -362,22 +368,43 @@ class PolicyDialog(QDialog):
         step2_col.addWidget(self.targets_edit)
         layout.addLayout(step2_col)
 
-        # Step 3: Target server picker (searchable, secret-free Remarks)
+        # Step 3: Direct one-click clickable server list + live filter + unique chip
         step3_col = QVBoxLayout()
-        step3_col.setSpacing(5)
-        step3_col.addWidget(make_rtl_label("۳. از کدام سرور عبور کند؟ (فقط نام سرور / Remarks)", "SecondaryText"))
+        step3_col.setSpacing(6)
+        step3_col.addWidget(make_rtl_label("۳. از کدام سرور عبور کند؟ (کلیک برای انتخاب)", "SecondaryText"))
+
+        s_row = QHBoxLayout()
+        s_row.setSpacing(8)
         self.profile_search = QLineEdit()
         self.profile_search.setPlaceholderText("جست‌وجو در سرورها…")
         self.profile_search.setClearButtonEnabled(True)
-        step3_col.addWidget(self.profile_search)
+        self.unique_only_btn = QPushButton("فقط نام‌های یکتا")
+        self.unique_only_btn.setObjectName("FilterChip")
+        self.unique_only_btn.setCheckable(True)
+        self.unique_only_btn.setMinimumWidth(122)
+        self.unique_only_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.unique_only_btn.setToolTip("پنهان کردن سرورهایی که نام تکراری (Remarks) دارند")
+        s_row.addWidget(self.profile_search, 1)
+        s_row.addWidget(self.unique_only_btn, 0)
+        step3_col.addLayout(s_row)
 
-        self.profile_combo = QComboBox()
-        self.profile_combo.setEditable(True)
-        self.profile_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        self.profile_combo.lineEdit().setPlaceholderText("نام دقیق سرور (Remarks)")
+        self.profile_list = QListWidget()
+        self.profile_list.setObjectName("ServerList")
+        self.profile_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.profile_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.profile_list.setUniformItemSizes(False)
+        self.profile_list.setMinimumWidth(460)
+        self.profile_list.setFixedHeight(162)
+        step3_col.addWidget(self.profile_list)
+        step3_col.setContentsMargins(0, 0, 0, 2)
+
+        self.manual_remark_edit = QLineEdit()
+        self.manual_remark_edit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.manual_remark_edit.setPlaceholderText("نام دقیق سرور (Remarks)")
         if policy:
-            self.profile_combo.setEditText(policy.outbound_remark)
-        step3_col.addWidget(self.profile_combo)
+            self.manual_remark_edit.setText(policy.outbound_remark)
+        self.manual_remark_edit.hide()
+        step3_col.addWidget(self.manual_remark_edit)
 
         self.empty_profiles_lbl = make_rtl_label(
             "فهرست سروری از v2rayN/PattN خوانده نشد؛ نام Remarks را دستی وارد کنید یا بعداً بروزرسانی بزنید.",
@@ -386,9 +413,13 @@ class PolicyDialog(QDialog):
         )
         self.empty_profiles_lbl.hide()
         step3_col.addWidget(self.empty_profiles_lbl)
+
+        self.selected_server_lbl = make_rtl_label("", "Muted")
+        self.selected_server_lbl.hide()
+        step3_col.addWidget(self.selected_server_lbl)
         layout.addLayout(step3_col)
 
-        # Optional Name + Target Client row (auto-fills sensible name if left blank)
+        # Optional Name + Target Client row (auto-fills sensible name & smart client default)
         meta_row = QHBoxLayout()
         meta_row.setSpacing(10)
         name_col = QVBoxLayout()
@@ -407,6 +438,11 @@ class PolicyDialog(QDialog):
         self.client_combo.addItem("فقط PattN", "pattn")
         if policy:
             idx = self.client_combo.findData(policy.target_client)
+            if idx >= 0:
+                self.client_combo.setCurrentIndex(idx)
+        else:
+            default_client = self._smart_default_client()
+            idx = self.client_combo.findData(default_client)
             if idx >= 0:
                 self.client_combo.setCurrentIndex(idx)
         client_col.addWidget(self.client_combo)
@@ -456,16 +492,66 @@ class PolicyDialog(QDialog):
         layout.addLayout(btn_row)
 
         self.type_group.idClicked.connect(lambda _i: self._on_type_changed())
-        self.client_combo.currentIndexChanged.connect(self._refresh_profile_items)
+        self.client_combo.activated.connect(self._on_user_client_override)
         self.profile_search.textChanged.connect(self._refresh_profile_items)
-        self.profile_combo.currentTextChanged.connect(self._update_hints)
+        self.unique_only_btn.toggled.connect(lambda _c: self._refresh_profile_items())
+        self.profile_list.currentItemChanged.connect(self._on_profile_item_changed)
+        self.manual_remark_edit.textChanged.connect(self._on_manual_remark_changed)
         self.targets_edit.textChanged.connect(self._update_hints)
         self.name_edit.textEdited.connect(lambda _t: setattr(self, "_user_edited_name", True))
+
+        # Enable "فقط نام‌های یکتا" by default only when unique servers exist (and not editing a duplicate)
+        scoped_init = self._scoped_profiles()
+        has_unique = any(not p.is_duplicate for p in scoped_init)
+        has_dup = any(p.is_duplicate for p in scoped_init)
+        editing_dup = bool(
+            policy and any(p.remarks == policy.outbound_remark and p.is_duplicate for p in scoped_init)
+        )
+        self.unique_only_btn.blockSignals(True)
+        self.unique_only_btn.setChecked(has_unique and has_dup and not editing_dup)
+        self.unique_only_btn.setVisible(bool(scoped_init) and has_dup)
+        self.unique_only_btn.blockSignals(False)
 
         self._on_type_changed()
         self._refresh_profile_items()
         if policy:
             self._select_remark_or_keep(policy.outbound_remark)
+        self._update_hints()
+
+    def _smart_default_client(self) -> str:
+        has_v2 = bool(self.profiles_by_client.get("v2rayn"))
+        has_pt = bool(self.profiles_by_client.get("pattn"))
+        if has_v2 and not has_pt:
+            return "v2rayn"
+        if has_pt and not has_v2:
+            return "pattn"
+        return "both"
+
+    def _on_user_client_override(self, _index: int) -> None:
+        self._user_overrode_client = True
+        self._refresh_profile_items()
+
+    def _on_manual_remark_changed(self, text: str) -> None:
+        self._selected_remark_value = text.strip()
+        self._update_hints()
+
+    def _on_profile_item_changed(self, current: QListWidgetItem | None, _prev: QListWidgetItem | None) -> None:
+        if current is None:
+            return
+        remark = str(current.data(Qt.ItemDataRole.UserRole) or "")
+        if not remark:
+            return
+        self._selected_remark_value = remark
+        # Smart auto-client when user clicks a server that exists in only one client
+        if not self._user_overrode_client:
+            in_v2 = any(p.remarks == remark for p in self.profiles_by_client.get("v2rayn", []))
+            in_pt = any(p.remarks == remark for p in self.profiles_by_client.get("pattn", []))
+            target_cid = "v2rayn" if (in_v2 and not in_pt) else ("pattn" if (in_pt and not in_v2) else "both")
+            idx = self.client_combo.findData(target_cid)
+            if idx >= 0 and self.client_combo.currentIndex() != idx:
+                self.client_combo.blockSignals(True)
+                self.client_combo.setCurrentIndex(idx)
+                self.client_combo.blockSignals(False)
         self._update_hints()
 
     def match_type(self) -> str:
@@ -519,38 +605,104 @@ class PolicyDialog(QDialog):
         return sorted(merged.values(), key=lambda x: x.remarks.lower())
 
     def _current_raw_remark(self) -> str:
-        idx = self.profile_combo.currentIndex()
-        if idx >= 0 and self.profile_combo.itemText(idx) == self.profile_combo.currentText():
-            data = self.profile_combo.itemData(idx)
-            if isinstance(data, str) and data:
-                return data
-        return self.profile_combo.currentText().strip()
+        return self._selected_remark_value.strip()
 
     def _select_remark_or_keep(self, remark: str) -> None:
-        for i in range(self.profile_combo.count()):
-            if self.profile_combo.itemData(i) == remark:
-                self.profile_combo.setCurrentIndex(i)
-                return
-        self.profile_combo.setEditText(remark)
+        self._selected_remark_value = remark.strip()
+        if self.manual_remark_edit.isVisible():
+            self.manual_remark_edit.blockSignals(True)
+            self.manual_remark_edit.setText(self._selected_remark_value)
+            self.manual_remark_edit.blockSignals(False)
+        self.profile_list.blockSignals(True)
+        matched = False
+        for i in range(self.profile_list.count()):
+            item = self.profile_list.item(i)
+            if item.data(Qt.ItemDataRole.UserRole) == self._selected_remark_value:
+                self.profile_list.setCurrentRow(i)
+                self.profile_list.scrollToItem(item)
+                matched = True
+                break
+        if not matched:
+            self.profile_list.clearSelection()
+            self.profile_list.setCurrentRow(-1)
+        self.profile_list.blockSignals(False)
+        self._update_hints()
+
+    def _make_server_row(self, p: ProfileSummary) -> QWidget:
+        row = QWidget()
+        row.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        row.setAutoFillBackground(False)
+        rl = QHBoxLayout(row)
+        rl.setContentsMargins(10, 4, 10, 4)
+        rl.setSpacing(8)
+        name_lbl = QLabel(p.remarks)
+        name_lbl.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        name_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
+        if p.is_duplicate:
+            name_lbl.setObjectName("WarningText")
+        rl.addWidget(name_lbl, 1)
+        if p.is_duplicate:
+            dup_b = make_badge(f"تکراری ×{fa_num(p.duplicate_count)}", "warn")
+            dup_b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            rl.addWidget(dup_b, 0)
+        proto_short = "SS" if p.protocol_label == "Shadowsocks" else p.protocol_label
+        proto_b = make_badge(proto_short, "neutral")
+        proto_b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        rl.addWidget(proto_b, 0)
+        return row
 
     def _refresh_profile_items(self) -> None:
-        prev_remark = self._current_raw_remark()
+        prev_remark = self._selected_remark_value
         query = self.profile_search.text().strip().lower()
+        unique_only = self.unique_only_btn.isChecked()
         profs = self._scoped_profiles()
-        self.empty_profiles_lbl.setVisible(not profs and not query)
-        self.profile_combo.blockSignals(True)
-        self.profile_combo.clear()
+        has_any = bool(profs)
+
+        self.profile_list.setVisible(has_any)
+        self.profile_search.setVisible(has_any)
+        self.unique_only_btn.setVisible(has_any and any(p.is_duplicate for p in profs))
+        self.manual_remark_edit.setVisible(not has_any)
+        self.empty_profiles_lbl.setVisible(not has_any)
+
+        visible_profs: list[ProfileSummary] = []
         for p in profs:
+            if unique_only and p.is_duplicate:
+                continue
             if query and query not in p.remarks.lower() and query not in p.protocol_label.lower():
                 continue
-            label = f"{p.remarks}  •  {p.protocol_label}"
-            if p.is_duplicate:
-                label += f"  [تکراری ×{fa_num(p.duplicate_count)}]"
-            self.profile_combo.addItem(label, p.remarks)
-        if prev_remark:
-            self._select_remark_or_keep(prev_remark)
-        self.profile_combo.blockSignals(False)
+            visible_profs.append(p)
+
+        self.profile_list.blockSignals(True)
+        self.profile_list.setUpdatesEnabled(False)
+        try:
+            self.profile_list.clear()
+            selected_row = -1
+            for idx, p in enumerate(visible_profs):
+                item = QListWidgetItem(self.profile_list)
+                item.setSizeHint(QSize(0, 34))
+                item.setData(Qt.ItemDataRole.UserRole, p.remarks)
+                item.setToolTip(
+                    f"{p.remarks} ({p.protocol_label})"
+                    + (f" — تکراری ×{fa_num(p.duplicate_count)}" if p.is_duplicate else "")
+                )
+                self.profile_list.setItemWidget(item, self._make_server_row(p))
+                if prev_remark and p.remarks == prev_remark:
+                    selected_row = idx
+            if selected_row >= 0:
+                self.profile_list.setCurrentRow(selected_row)
+                self.profile_list.scrollToItem(self.profile_list.item(selected_row))
+            else:
+                self.profile_list.setCurrentRow(-1)
+        finally:
+            self.profile_list.setUpdatesEnabled(True)
+            self.profile_list.blockSignals(False)
+        self.profile_list.doItemsLayout()
         self._update_hints()
+
+    def showEvent(self, event) -> None:  # type: ignore[override]
+        super().showEvent(event)
+        if not self.profile_list.isHidden():
+            self.profile_list.doItemsLayout()
 
     def _parse_targets_raw(self) -> list[str]:
         """Parse targets cleanly without breaking Windows file paths that contain commas."""
@@ -640,6 +792,12 @@ class PolicyDialog(QDialog):
                 self.status_banner.hide()
         else:
             self.status_banner.hide()
+
+        if remark and not self.profile_list.isHidden():
+            self.selected_server_lbl.setText(f"سرور انتخاب‌شده: \u2066{remark}\u2069")
+            self.selected_server_lbl.show()
+        else:
+            self.selected_server_lbl.hide()
 
         self.save_btn.setEnabled(not dup_pattn)
 
