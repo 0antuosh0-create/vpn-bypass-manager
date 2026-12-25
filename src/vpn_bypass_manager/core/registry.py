@@ -210,6 +210,9 @@ class DomainRegistry:
                     for p in raw["routing_policies"]
                     if isinstance(p, dict) and p.get("outbound_remark") and p.get("targets")
                 ]
+            else:
+                # Restoring a pre-policy backup must clear stale policies so drift/sync stays honest
+                self.routing_policies = []
             self.settings = AppSettings.from_dict(raw.get("settings", self.settings.to_dict()))
             if "download_routing" in raw:
                 self.download_routing = DownloadRoutingConfig.from_dict(raw.get("download_routing"))

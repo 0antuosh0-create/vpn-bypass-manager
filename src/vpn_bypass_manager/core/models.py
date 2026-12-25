@@ -338,6 +338,19 @@ _CONFIG_TYPE_LABELS: dict[int, str] = {
 
 
 @dataclass
+class SubscriptionGroup:
+    """Secret-free metadata for a subscription group (SubItem) inside v2rayN / PattN guiNDB.db.
+
+    Strictly omits Url, MoreUrl, RequestHeaders, UserAgent, and any credential fields.
+    """
+
+    sub_id: str
+    remarks: str
+    sort: int = 0
+    client_id: str = ""
+
+
+@dataclass
 class ProfileSummary:
     """Secret-free metadata for a saved profile inside v2rayN / PattN guiNDB.db."""
 
@@ -347,6 +360,8 @@ class ProfileSummary:
     sub_id: str = ""
     client_id: str = ""
     duplicate_count: int = 1
+    sub_name: str = ""
+    sub_sort: int = 999999
 
     @property
     def is_duplicate(self) -> bool:

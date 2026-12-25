@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QEvent, QSize, Qt
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -292,7 +293,9 @@ class RestartConfirmDialog(QDialog):
 
 
 class PolicyDialog(QDialog):
-    """Simple 1-2-3 dialog to route specific websites or apps through a saved v2rayN/PattN server."""
+    """Effortless 2-step grouped picker to route websites or apps via a saved v2rayN/PattN server."""
+
+    _QUICK_DOMAIN_EXAMPLES = ("spotify.com", "openai.com", "youtube.com")
 
     def __init__(
         self,
@@ -308,30 +311,35 @@ class PolicyDialog(QDialog):
         self._user_edited_name = bool(policy and policy.name.strip())
         self._user_overrode_client = policy is not None
         self._selected_remark_value = policy.outbound_remark if policy else ""
+        self._active_group_key: str = ""  # "" = all subscription groups
+        self._group_buttons: list[QPushButton] = []
         self.setWindowTitle("ویرایش سیاست چندخروجی" if policy else "افزودن سیاست چندخروجی")
         self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        self.setMinimumWidth(520)
+        self.setMinimumWidth(540)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setContentsMargins(20, 16, 20, 16)
         layout.setSpacing(12)
 
-        # Step 1: What to route (inline segmented toggle)
+        # ── Step 1: What to route (inline toggle + compact input + quick chips / .exe browse) ──
         step1_col = QVBoxLayout()
-        step1_col.setSpacing(5)
-        step1_col.addWidget(make_rtl_label("۱. چه چیزی را از سرور دیگر عبور می‌دهید؟", "SecondaryText"))
-        seg_row = QHBoxLayout()
+        step1_col.setSpacing(6)
+        s1_hdr = QHBoxLayout()
+        s1_hdr.setSpacing(8)
+        s1_hdr.addWidget(make_rtl_label("۱. چه چیزی را هدایت می‌کنید؟", "SecondaryText"))
+        s1_hdr.addStretch(1)
+
         seg_bar = QFrame()
         seg_bar.setObjectName("SegmentedBar")
         seg_lay = QHBoxLayout(seg_bar)
-        seg_lay.setContentsMargins(3, 3, 3, 3)
-        seg_lay.setSpacing(3)
+        seg_lay.setContentsMargins(2, 2, 2, 2)
+        seg_lay.setSpacing(2)
         self.type_group = QButtonGroup(self)
         self.type_group.setExclusive(True)
-        self.btn_type_domain = QPushButton("وب‌سایت / دامنه")
+        self.btn_type_domain = QPushButton("وب‌سایت")
         self.btn_type_domain.setObjectName("SegBtn")
         self.btn_type_domain.setCheckable(True)
-        self.btn_type_process = QPushButton("برنامه / فایل exe")
+        self.btn_type_process = QPushButton("برنامه (.exe)")
         self.btn_type_process.setObjectName("SegBtn")
         self.btn_type_process.setCheckable(True)
         self.type_group.addButton(self.btn_type_domain, 0)
@@ -342,42 +350,56 @@ class PolicyDialog(QDialog):
             self.btn_type_domain.setChecked(True)
         seg_lay.addWidget(self.btn_type_domain)
         seg_lay.addWidget(self.btn_type_process)
-        seg_row.addWidget(seg_bar)
-        seg_row.addStretch()
-        step1_col.addLayout(seg_row)
-        layout.addLayout(step1_col)
+        s1_hdr.addWidget(seg_bar, 0)
 
-        # Step 2: Targets + optional .exe browse button
-        step2_col = QVBoxLayout()
-        step2_col.setSpacing(5)
-        t_hdr = QHBoxLayout()
-        self.targets_lbl = make_rtl_label("۲. کدام سایت‌ها؟", "SecondaryText")
-        t_hdr.addWidget(self.targets_lbl, 1)
-        self.btn_browse_exe = QPushButton("انتخاب فایل .exe…")
+        self.btn_browse_exe = QPushButton("انتخاب .exe…")
         self.btn_browse_exe.setProperty("compact", True)
         self.btn_browse_exe.clicked.connect(self._on_browse_exe)
         self.btn_browse_exe.hide()
-        t_hdr.addWidget(self.btn_browse_exe)
-        step2_col.addLayout(t_hdr)
+        s1_hdr.addWidget(self.btn_browse_exe, 0)
+        step1_col.addLayout(s1_hdr)
 
         self.targets_edit = QPlainTextEdit()
         self.targets_edit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
-        self.targets_edit.setFixedHeight(78)
+        self.targets_edit.setFixedHeight(58)
         if policy:
             self.targets_edit.setPlainText("\n".join(policy.targets))
-        step2_col.addWidget(self.targets_edit)
-        layout.addLayout(step2_col)
+        step1_col.addWidget(self.targets_edit)
 
-        # Step 3: Direct one-click clickable server list + live filter + unique chip
-        step3_col = QVBoxLayout()
-        step3_col.setSpacing(6)
-        step3_col.addWidget(make_rtl_label("۳. از کدام سرور عبور کند؟ (کلیک برای انتخاب)", "SecondaryText"))
+        self.quick_chips_host = QWidget()
+        qc_lay = QHBoxLayout(self.quick_chips_host)
+        qc_lay.setContentsMargins(0, 0, 0, 0)
+        qc_lay.setSpacing(6)
+        qc_lbl = make_rtl_label("نمونه سریع:", "Muted")
+        qc_lay.addWidget(qc_lbl)
+        for sample in self._QUICK_DOMAIN_EXAMPLES:
+            chip = QPushButton(sample)
+            chip.setObjectName("QuickChip")
+            chip.setCursor(Qt.CursorShape.PointingHandCursor)
+            chip.clicked.connect(lambda _c=False, d=sample: self._append_target(d))
+            qc_lay.addWidget(chip)
+        qc_lay.addStretch(1)
+        step1_col.addWidget(self.quick_chips_host)
+        layout.addLayout(step1_col)
+
+        # ── Step 2: Which server (Subscription-grouped clickable list + filter + unique chip) ──
+        step2_col = QVBoxLayout()
+        step2_col.setSpacing(6)
+        step2_col.setContentsMargins(0, 0, 0, 6)
+        s2_hdr = QHBoxLayout()
+        s2_hdr.addWidget(make_rtl_label("۲. از کدام سرور عبور کند؟", "SecondaryText"))
+        s2_hdr.addStretch(1)
+        self.selected_server_lbl = make_rtl_label("", "Muted")
+        self.selected_server_lbl.hide()
+        s2_hdr.addWidget(self.selected_server_lbl)
+        step2_col.addLayout(s2_hdr)
 
         s_row = QHBoxLayout()
         s_row.setSpacing(8)
         self.profile_search = QLineEdit()
-        self.profile_search.setPlaceholderText("جست‌وجو در سرورها…")
+        self.profile_search.setPlaceholderText("جست‌وجو در همه اشتراک‌ها…")
         self.profile_search.setClearButtonEnabled(True)
+        self.profile_search.installEventFilter(self)
         self.unique_only_btn = QPushButton("فقط نام‌های یکتا")
         self.unique_only_btn.setObjectName("FilterChip")
         self.unique_only_btn.setCheckable(True)
@@ -386,17 +408,33 @@ class PolicyDialog(QDialog):
         self.unique_only_btn.setToolTip("پنهان کردن سرورهایی که نام تکراری (Remarks) دارند")
         s_row.addWidget(self.profile_search, 1)
         s_row.addWidget(self.unique_only_btn, 0)
-        step3_col.addLayout(s_row)
+        step2_col.addLayout(s_row)
+
+        # Horizontal scrollable subscription filter bar (auto-hidden if < 2 groups)
+        self.group_scroll = QScrollArea()
+        self.group_scroll.setWidgetResizable(True)
+        self.group_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.group_scroll.setFixedHeight(32)
+        self.group_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.group_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.group_strip = QWidget()
+        self.group_strip.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.group_strip_lay = QHBoxLayout(self.group_strip)
+        self.group_strip_lay.setContentsMargins(0, 1, 0, 1)
+        self.group_strip_lay.setSpacing(5)
+        self.group_strip_lay.addStretch(1)
+        self.group_scroll.setWidget(self.group_strip)
+        self.group_scroll.hide()
+        step2_col.addWidget(self.group_scroll)
 
         self.profile_list = QListWidget()
         self.profile_list.setObjectName("ServerList")
         self.profile_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.profile_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.profile_list.setUniformItemSizes(False)
-        self.profile_list.setMinimumWidth(460)
-        self.profile_list.setFixedHeight(162)
-        step3_col.addWidget(self.profile_list)
-        step3_col.setContentsMargins(0, 0, 0, 2)
+        self.profile_list.setMinimumWidth(480)
+        self.profile_list.setFixedHeight(202)
+        step2_col.addWidget(self.profile_list)
 
         self.manual_remark_edit = QLineEdit()
         self.manual_remark_edit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
@@ -404,7 +442,7 @@ class PolicyDialog(QDialog):
         if policy:
             self.manual_remark_edit.setText(policy.outbound_remark)
         self.manual_remark_edit.hide()
-        step3_col.addWidget(self.manual_remark_edit)
+        step2_col.addWidget(self.manual_remark_edit)
 
         self.empty_profiles_lbl = make_rtl_label(
             "فهرست سروری از v2rayN/PattN خوانده نشد؛ نام Remarks را دستی وارد کنید یا بعداً بروزرسانی بزنید.",
@@ -412,14 +450,23 @@ class PolicyDialog(QDialog):
             word_wrap=True,
         )
         self.empty_profiles_lbl.hide()
-        step3_col.addWidget(self.empty_profiles_lbl)
+        step2_col.addWidget(self.empty_profiles_lbl)
+        layout.addLayout(step2_col)
 
-        self.selected_server_lbl = make_rtl_label("", "Muted")
-        self.selected_server_lbl.hide()
-        step3_col.addWidget(self.selected_server_lbl)
-        layout.addLayout(step3_col)
+        # ── Progressive Disclosure: Collapsible secondary options ──
+        disc_row = QHBoxLayout()
+        self.more_btn = QPushButton("+ تنظیمات بیشتر (نام دلخواه، کلاینت هدف)")
+        self.more_btn.setObjectName("DisclosureBtn")
+        self.more_btn.setCheckable(True)
+        self.more_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        disc_row.addWidget(self.more_btn)
+        disc_row.addStretch(1)
+        layout.addLayout(disc_row)
 
-        # Optional Name + Target Client row (auto-fills sensible name & smart client default)
+        self.more_panel = QWidget()
+        more_lay = QVBoxLayout(self.more_panel)
+        more_lay.setContentsMargins(0, 2, 0, 2)
+        more_lay.setSpacing(8)
         meta_row = QHBoxLayout()
         meta_row.setSpacing(10)
         name_col = QVBoxLayout()
@@ -449,7 +496,13 @@ class PolicyDialog(QDialog):
 
         meta_row.addLayout(name_col, 3)
         meta_row.addLayout(client_col, 2)
-        layout.addLayout(meta_row)
+        more_lay.addLayout(meta_row)
+
+        self.enabled_check = QCheckBox("سیاست فعال باشد")
+        self.enabled_check.setChecked(policy.enabled if policy else True)
+        more_lay.addWidget(self.enabled_check)
+        self.more_panel.hide()
+        layout.addWidget(self.more_panel)
 
         # Calm inline feedback banners
         self.status_banner = QFrame()
@@ -474,10 +527,6 @@ class PolicyDialog(QDialog):
         self.error_lbl.hide()
         layout.addWidget(self.error_lbl)
 
-        self.enabled_check = QCheckBox("سیاست فعال باشد")
-        self.enabled_check.setChecked(policy.enabled if policy else True)
-        layout.addWidget(self.enabled_check)
-
         btn_row = QHBoxLayout()
         arman_note = make_rtl_label("Arman VPN چندخروجی ندارد.", "Muted")
         btn_row.addWidget(arman_note)
@@ -486,11 +535,16 @@ class PolicyDialog(QDialog):
         cancel_btn.clicked.connect(self.reject)
         self.save_btn = QPushButton("ذخیره سیاست")
         self.save_btn.setObjectName("PrimaryButton")
+        self.save_btn.setDefault(True)
         self.save_btn.clicked.connect(self._on_accept)
         btn_row.addWidget(cancel_btn)
         btn_row.addWidget(self.save_btn)
         layout.addLayout(btn_row)
 
+        QShortcut(QKeySequence("Ctrl+Return"), self, activated=self._on_accept)
+        QShortcut(QKeySequence("Ctrl+Enter"), self, activated=self._on_accept)
+
+        self.more_btn.toggled.connect(self._on_toggle_more)
         self.type_group.idClicked.connect(lambda _i: self._on_type_changed())
         self.client_combo.activated.connect(self._on_user_client_override)
         self.profile_search.textChanged.connect(self._refresh_profile_items)
@@ -513,10 +567,35 @@ class PolicyDialog(QDialog):
         self.unique_only_btn.blockSignals(False)
 
         self._on_type_changed()
+        self._rebuild_group_chips()
         self._refresh_profile_items()
         if policy:
             self._select_remark_or_keep(policy.outbound_remark)
         self._update_hints()
+
+    def eventFilter(self, obj, event):  # type: ignore[override]
+        # Command-palette keyboard feel: Down arrow from search jumps to first selectable server row
+        if obj is self.profile_search and event.type() == QEvent.Type.KeyPress:
+            if event.key() == Qt.Key.Key_Down and self.profile_list.count() > 0:
+                for i in range(self.profile_list.count()):
+                    it = self.profile_list.item(i)
+                    if it.flags() & Qt.ItemFlag.ItemIsSelectable:
+                        self.profile_list.setCurrentRow(i)
+                        self.profile_list.setFocus()
+                        return True
+        return super().eventFilter(obj, event)
+
+    def _on_toggle_more(self, expanded: bool) -> None:
+        self.more_panel.setVisible(expanded)
+        prefix = "−" if expanded else "+"
+        self.more_btn.setText(f"{prefix} تنظیمات بیشتر (نام دلخواه، کلاینت هدف)")
+        self.adjustSize()
+
+    def _append_target(self, token: str) -> None:
+        existing = self._parse_targets_raw()
+        if token.lower() not in {x.lower() for x in existing}:
+            existing.append(token)
+            self.targets_edit.setPlainText("\n".join(existing))
 
     def _smart_default_client(self) -> str:
         has_v2 = bool(self.profiles_by_client.get("v2rayn"))
@@ -529,6 +608,8 @@ class PolicyDialog(QDialog):
 
     def _on_user_client_override(self, _index: int) -> None:
         self._user_overrode_client = True
+        self._active_group_key = ""
+        self._rebuild_group_chips()
         self._refresh_profile_items()
 
     def _on_manual_remark_changed(self, text: str) -> None:
@@ -536,13 +617,12 @@ class PolicyDialog(QDialog):
         self._update_hints()
 
     def _on_profile_item_changed(self, current: QListWidgetItem | None, _prev: QListWidgetItem | None) -> None:
-        if current is None:
+        if current is None or not (current.flags() & Qt.ItemFlag.ItemIsSelectable):
             return
         remark = str(current.data(Qt.ItemDataRole.UserRole) or "")
         if not remark:
             return
         self._selected_remark_value = remark
-        # Smart auto-client when user clicks a server that exists in only one client
         if not self._user_overrode_client:
             in_v2 = any(p.remarks == remark for p in self.profiles_by_client.get("v2rayn", []))
             in_pt = any(p.remarks == remark for p in self.profiles_by_client.get("pattn", []))
@@ -566,22 +646,18 @@ class PolicyDialog(QDialog):
         )
         if not path_str:
             return
-        norm = path_str.replace("\\", "/")
-        existing = self._parse_targets_raw()
-        if norm.lower() not in {x.lower() for x in existing}:
-            existing.append(norm)
-            self.targets_edit.setPlainText("\n".join(existing))
+        self._append_target(path_str.replace("\\", "/"))
 
     def _on_type_changed(self) -> None:
         mtype = self.match_type()
         if mtype == "domain":
-            self.targets_lbl.setText("۲. کدام وب‌سایت‌ها؟ (هر مورد در یک خط)")
             self.targets_edit.setPlaceholderText("spotify.com\nopenai.com")
             self.btn_browse_exe.hide()
+            self.quick_chips_host.show()
         else:
-            self.targets_lbl.setText("۲. کدام برنامه‌ها؟ (فقط در حالت TUN — TCP و UDP)")
             self.targets_edit.setPlaceholderText("REPO.exe\nC:/Games/App/client.exe")
             self.btn_browse_exe.show()
+            self.quick_chips_host.hide()
         self._update_hints()
 
     def _scoped_profiles(self) -> list[ProfileSummary]:
@@ -599,17 +675,89 @@ class PolicyDialog(QDialog):
                         sub_id=p.sub_id,
                         client_id=cid,
                         duplicate_count=p.duplicate_count,
+                        sub_name=p.sub_name or "دستی / بدون اشتراک",
+                        sub_sort=p.sub_sort,
                     )
                 elif p.duplicate_count > prev.duplicate_count:
                     prev.duplicate_count = p.duplicate_count
-        return sorted(merged.values(), key=lambda x: x.remarks.lower())
+        return sorted(
+            merged.values(),
+            key=lambda x: (x.sub_sort, (x.sub_name or "").lower(), x.remarks.lower(), x.index_id),
+        )
+
+    def _group_key(self, p: ProfileSummary) -> str:
+        # Group by SubItem.Id (never only by Remarks!) so duplicate subscription names stay distinct
+        if p.sub_id:
+            return f"sub:{p.sub_id}"
+        return "ungrouped"
+
+    def _group_label(self, p: ProfileSummary) -> str:
+        return p.sub_name or "دستی / بدون اشتراک"
+
+    def _ordered_groups(self, profs: list[ProfileSummary]) -> list[tuple[str, str, int]]:
+        """Return [(group_key, display_label, count), ...] in SubItem Sort order."""
+        meta: dict[str, tuple[str, int, int]] = {}
+        for p in profs:
+            gk = self._group_key(p)
+            if gk not in meta:
+                meta[gk] = (self._group_label(p), p.sub_sort, 1)
+            else:
+                lbl, srt, cnt = meta[gk]
+                meta[gk] = (lbl, min(srt, p.sub_sort), cnt + 1)
+        items = [(gk, lbl, cnt, srt) for gk, (lbl, srt, cnt) in meta.items()]
+        items.sort(key=lambda x: (x[3], x[1].lower(), x[0]))
+        return [(gk, lbl, cnt) for gk, lbl, cnt, _srt in items]
+
+    def _rebuild_group_chips(self) -> None:
+        while self.group_strip_lay.count():
+            item = self.group_strip_lay.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+        self._group_buttons.clear()
+
+        profs = self._scoped_profiles()
+        groups = self._ordered_groups(profs)
+        if len(groups) < 2:
+            self._active_group_key = ""
+            self.group_scroll.hide()
+            return
+
+        valid_keys = {gk for gk, _, _ in groups}
+        if self._active_group_key and self._active_group_key not in valid_keys:
+            self._active_group_key = ""
+
+        chip_specs = [("", f"همه ({fa_num(len(profs))})")] + [
+            (gk, f"{lbl.replace('&', '&&')} ({fa_num(cnt)})") for gk, lbl, cnt in groups
+        ]
+        for gk, text in chip_specs:
+            btn = QPushButton(text)
+            btn.setObjectName("GroupChip")
+            btn.setCheckable(True)
+            btn.setChecked(gk == self._active_group_key)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(lambda _c=False, k=gk: self._on_group_chip_clicked(k))
+            self.group_strip_lay.addWidget(btn)
+            self._group_buttons.append(btn)
+        self.group_strip_lay.addStretch(1)
+        self.group_scroll.show()
+
+    def _on_group_chip_clicked(self, group_key: str) -> None:
+        self._active_group_key = group_key
+        for btn in self._group_buttons:
+            # Update checked state cleanly by comparing button order
+            btn.setChecked(False)
+        sender = self.sender()
+        if isinstance(sender, QPushButton):
+            sender.setChecked(True)
+        self._refresh_profile_items()
 
     def _current_raw_remark(self) -> str:
         return self._selected_remark_value.strip()
 
     def _select_remark_or_keep(self, remark: str) -> None:
         self._selected_remark_value = remark.strip()
-        if self.manual_remark_edit.isVisible():
+        if not self.manual_remark_edit.isHidden():
             self.manual_remark_edit.blockSignals(True)
             self.manual_remark_edit.setText(self._selected_remark_value)
             self.manual_remark_edit.blockSignals(False)
@@ -617,7 +765,7 @@ class PolicyDialog(QDialog):
         matched = False
         for i in range(self.profile_list.count()):
             item = self.profile_list.item(i)
-            if item.data(Qt.ItemDataRole.UserRole) == self._selected_remark_value:
+            if (item.flags() & Qt.ItemFlag.ItemIsSelectable) and item.data(Qt.ItemDataRole.UserRole) == self._selected_remark_value:
                 self.profile_list.setCurrentRow(i)
                 self.profile_list.scrollToItem(item)
                 matched = True
@@ -628,12 +776,28 @@ class PolicyDialog(QDialog):
         self.profile_list.blockSignals(False)
         self._update_hints()
 
+    def _make_group_header(self, label: str, count: int) -> QWidget:
+        hdr = QFrame()
+        hdr.setObjectName("GroupHeaderRow")
+        hdr.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        hl = QHBoxLayout(hdr)
+        hl.setContentsMargins(10, 2, 10, 2)
+        hl.setSpacing(6)
+        lbl = QLabel(label)
+        lbl.setObjectName("GroupHeaderLabel")
+        lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
+        cnt_lbl = QLabel(f"{fa_num(count)} سرور")
+        cnt_lbl.setObjectName("Muted")
+        hl.addWidget(lbl, 1)
+        hl.addWidget(cnt_lbl, 0)
+        return hdr
+
     def _make_server_row(self, p: ProfileSummary) -> QWidget:
         row = QWidget()
         row.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         row.setAutoFillBackground(False)
         rl = QHBoxLayout(row)
-        rl.setContentsMargins(10, 4, 10, 4)
+        rl.setContentsMargins(12, 4, 12, 4)
         rl.setSpacing(8)
         name_lbl = QLabel(p.remarks)
         name_lbl.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
@@ -664,30 +828,56 @@ class PolicyDialog(QDialog):
         self.manual_remark_edit.setVisible(not has_any)
         self.empty_profiles_lbl.setVisible(not has_any)
 
-        visible_profs: list[ProfileSummary] = []
+        # Group filtered servers while preserving SubItem Sort order
+        bucketed: dict[str, tuple[str, int, list[ProfileSummary]]] = {}
         for p in profs:
+            gk = self._group_key(p)
+            if self._active_group_key and gk != self._active_group_key:
+                continue
             if unique_only and p.is_duplicate:
                 continue
-            if query and query not in p.remarks.lower() and query not in p.protocol_label.lower():
-                continue
-            visible_profs.append(p)
+            if query:
+                hay = f"{p.remarks} {p.protocol_label} {p.sub_name}".lower()
+                if query not in hay:
+                    continue
+            if gk not in bucketed:
+                bucketed[gk] = (self._group_label(p), p.sub_sort, [p])
+            else:
+                lbl, srt, items = bucketed[gk]
+                items.append(p)
+                bucketed[gk] = (lbl, min(srt, p.sub_sort), items)
+
+        ordered_buckets = sorted(
+            bucketed.items(),
+            key=lambda kv: (kv[1][1], kv[1][0].lower(), kv[0]),
+        )
+        show_headers = len(ordered_buckets) >= 2 or (not self._active_group_key and len(self._ordered_groups(profs)) >= 2)
 
         self.profile_list.blockSignals(True)
         self.profile_list.setUpdatesEnabled(False)
         try:
             self.profile_list.clear()
             selected_row = -1
-            for idx, p in enumerate(visible_profs):
-                item = QListWidgetItem(self.profile_list)
-                item.setSizeHint(QSize(0, 34))
-                item.setData(Qt.ItemDataRole.UserRole, p.remarks)
-                item.setToolTip(
-                    f"{p.remarks} ({p.protocol_label})"
-                    + (f" — تکراری ×{fa_num(p.duplicate_count)}" if p.is_duplicate else "")
-                )
-                self.profile_list.setItemWidget(item, self._make_server_row(p))
-                if prev_remark and p.remarks == prev_remark:
-                    selected_row = idx
+            row_idx = 0
+            for _gk, (g_lbl, _g_sort, items) in ordered_buckets:
+                if show_headers:
+                    h_item = QListWidgetItem(self.profile_list)
+                    h_item.setFlags(Qt.ItemFlag.NoItemFlags)
+                    h_item.setSizeHint(QSize(0, 24))
+                    self.profile_list.setItemWidget(h_item, self._make_group_header(g_lbl, len(items)))
+                    row_idx += 1
+                for p in items:
+                    item = QListWidgetItem(self.profile_list)
+                    item.setSizeHint(QSize(0, 34))
+                    item.setData(Qt.ItemDataRole.UserRole, p.remarks)
+                    item.setToolTip(
+                        f"{p.remarks} ({p.protocol_label}) — {g_lbl}"
+                        + (f" — تکراری ×{fa_num(p.duplicate_count)}" if p.is_duplicate else "")
+                    )
+                    self.profile_list.setItemWidget(item, self._make_server_row(p))
+                    if prev_remark and p.remarks == prev_remark and selected_row < 0:
+                        selected_row = row_idx
+                    row_idx += 1
             if selected_row >= 0:
                 self.profile_list.setCurrentRow(selected_row)
                 self.profile_list.scrollToItem(self.profile_list.item(selected_row))

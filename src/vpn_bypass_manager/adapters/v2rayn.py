@@ -27,6 +27,7 @@ from vpn_bypass_manager.core.models import (
     DownloadAppRule,
     ProfileSummary,
     RoutingPolicy,
+    SubscriptionGroup,
     VerificationStage,
 )
 from vpn_bypass_manager.core.registry import atomic_write_json
@@ -45,6 +46,53 @@ MANAGED_RULE_REMARKS = {
     "VPNBypassManager BitTorrent Direct",
 }
 MANAGED_DNS_TAG = "direct-dns-vbm"
+
+
+UNGROUPED_SUB_LABEL = "دستی / بدون اشتراک"
+UNNAMED_SUB_LABEL = "اشتراک بدون نام"
+
+
+def _read_sub_groups_from_conn(conn: sqlite3.Connection, client_id: str) -> list[SubscriptionGroup]:
+    """Read strictly non-secret (Id, Remarks, Sort) rows from SubItem, disambiguating duplicate names."""
+    try:
+        rows = conn.execute(
+            "SELECT Id, Remarks, Sort FROM SubItem ORDER BY Sort, Remarks, Id"
+        ).fetchall()
+    except sqlite3.Error:
+        return []
+
+    raw_items: list[tuple[str, str, int]] = []
+    name_totals: dict[str, int] = {}
+    for sid, rem, sort_val in rows:
+        sub_id = str(sid or "").strip()
+        if not sub_id:
+            continue
+        base_name = str(rem or "").strip() or UNNAMED_SUB_LABEL
+        try:
+            sort_int = int(sort_val) if sort_val is not None else 0
+        except (TypeError, ValueError):
+            sort_int = 0
+        raw_items.append((sub_id, base_name, sort_int))
+        name_totals[base_name] = name_totals.get(base_name, 0) + 1
+
+    seen_counts: dict[str, int] = {}
+    groups: list[SubscriptionGroup] = []
+    for sub_id, base_name, sort_int in raw_items:
+        seen_counts[base_name] = seen_counts.get(base_name, 0) + 1
+        disp = (
+            f"{base_name} ({seen_counts[base_name]})"
+            if name_totals.get(base_name, 0) > 1
+            else base_name
+        )
+        groups.append(
+            SubscriptionGroup(
+                sub_id=sub_id,
+                remarks=disp,
+                sort=sort_int,
+                client_id=client_id,
+            )
+        )
+    return groups
 
 
 def _policy_rule_id(policy_id: str) -> str:
@@ -401,14 +449,31 @@ class V2RayNAdapter(VpnClientAdapter):
                 return True
         return False
 
-    def list_available_profiles(self, timeout_s: float = 1.5) -> list[ProfileSummary]:
-        """Read secret-free ProfileItem metadata (IndexId, Remarks, ConfigType, Subid) read-only."""
+    def list_subscription_groups(self, timeout_s: float = 1.5) -> list[SubscriptionGroup]:
+        """Read secret-free SubItem metadata (Id, Remarks, Sort) read-only."""
         if not self.db_path or not self.db_path.exists():
             return []
         conn: sqlite3.Connection | None = None
         try:
             uri = f"{self.db_path.resolve().as_uri()}?mode=ro"
             conn = sqlite3.connect(uri, uri=True, timeout=timeout_s)
+            return _read_sub_groups_from_conn(conn, self.client_id)
+        except (sqlite3.Error, OSError, ValueError) as exc:
+            logger.warning("Failed reading SubItem metadata from %s: %s", self.display_name, exc)
+            return []
+        finally:
+            if conn is not None:
+                conn.close()
+
+    def list_available_profiles(self, timeout_s: float = 1.5) -> list[ProfileSummary]:
+        """Read secret-free ProfileItem + SubItem metadata read-only in a single SQLite pass."""
+        if not self.db_path or not self.db_path.exists():
+            return []
+        conn: sqlite3.Connection | None = None
+        try:
+            uri = f"{self.db_path.resolve().as_uri()}?mode=ro"
+            conn = sqlite3.connect(uri, uri=True, timeout=timeout_s)
+            groups = _read_sub_groups_from_conn(conn, self.client_id)
             rows = conn.execute(
                 "SELECT IndexId, Remarks, ConfigType, Subid FROM ProfileItem"
             ).fetchall()
@@ -419,6 +484,9 @@ class V2RayNAdapter(VpnClientAdapter):
             if conn is not None:
                 conn.close()
 
+        sub_meta: dict[str, tuple[str, int]] = {
+            g.sub_id: (g.remarks, idx) for idx, g in enumerate(groups)
+        }
         counts: dict[str, int] = {}
         cleaned_rows: list[tuple[str, str, int, str]] = []
         for idx_id, remarks, cfg_type, sub_id in rows:
@@ -426,20 +494,30 @@ class V2RayNAdapter(VpnClientAdapter):
             if not rem:
                 continue
             counts[rem] = counts.get(rem, 0) + 1
-            cleaned_rows.append((str(idx_id or ""), rem, int(cfg_type or 0), str(sub_id or "")))
+            cleaned_rows.append((str(idx_id or ""), rem, int(cfg_type or 0), str(sub_id or "").strip()))
 
-        profiles = [
-            ProfileSummary(
-                index_id=idx_id,
-                remarks=rem,
-                config_type=cfg_type,
-                sub_id=sub_id,
-                client_id=self.client_id,
-                duplicate_count=counts.get(rem, 1),
+        profiles: list[ProfileSummary] = []
+        for idx_id, rem, cfg_type, sub_id in cleaned_rows:
+            if sub_id and sub_id in sub_meta:
+                s_name, s_sort = sub_meta[sub_id]
+                eff_sub_id = sub_id
+            else:
+                # Empty or orphaned Subid (deleted subscription) cleanly groups under ungrouped
+                s_name, s_sort = UNGROUPED_SUB_LABEL, 999999
+                eff_sub_id = ""
+            profiles.append(
+                ProfileSummary(
+                    index_id=idx_id,
+                    remarks=rem,
+                    config_type=cfg_type,
+                    sub_id=eff_sub_id,
+                    client_id=self.client_id,
+                    duplicate_count=counts.get(rem, 1),
+                    sub_name=s_name,
+                    sub_sort=s_sort,
+                )
             )
-            for idx_id, rem, cfg_type, sub_id in cleaned_rows
-        ]
-        profiles.sort(key=lambda p: (p.remarks.lower(), p.index_id))
+        profiles.sort(key=lambda p: (p.sub_sort, p.sub_name.lower(), p.remarks.lower(), p.index_id))
         return profiles
 
     def evaluate_policy_status(

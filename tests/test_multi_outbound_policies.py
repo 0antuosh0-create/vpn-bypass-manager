@@ -647,15 +647,25 @@ def test_subdomain_overlap_and_policy_dialog_ux_edge_cases(tmp_path: Path) -> No
     visible_names = [
         dlg_mix.profile_list.item(i).data(Qt.ItemDataRole.UserRole)
         for i in range(dlg_mix.profile_list.count())
+        if dlg_mix.profile_list.item(i).flags() & Qt.ItemFlag.ItemIsSelectable
     ]
     assert visible_names == ["Only-V2", "Shared-Srv"]
-    dlg_mix.profile_list.setCurrentRow(0)  # click Only-V2
+    # First selectable server row (skips non-selectable group header)
+    first_srv_row = next(
+        i for i in range(dlg_mix.profile_list.count())
+        if dlg_mix.profile_list.item(i).flags() & Qt.ItemFlag.ItemIsSelectable
+    )
+    dlg_mix.profile_list.setCurrentRow(first_srv_row)  # click Only-V2
     app.processEvents()
     assert dlg_mix.client_combo.currentData() == "v2rayn"
     assert dlg_mix.status_banner.isHidden()  # no spurious PattN warning!
     dlg_mix.unique_only_btn.setChecked(False)
     app.processEvents()
-    assert dlg_mix.profile_list.count() == 3
+    srv_after = [
+        i for i in range(dlg_mix.profile_list.count())
+        if dlg_mix.profile_list.item(i).flags() & Qt.ItemFlag.ItemIsSelectable
+    ]
+    assert len(srv_after) == 3
     dlg_mix.close()
 
     # DomainsPage badge stays neutral when profiles map is empty (locked/missing DB)
@@ -664,4 +674,120 @@ def test_subdomain_overlap_and_policy_dialog_ux_edge_cases(tmp_path: Path) -> No
     assert txt == "بررسی‌نشده"
     assert kind == "neutral"
     page.close()
+
+
+def test_subitem_grouping_orphans_duplicates_unicode_and_secret_free(tmp_path: Path) -> None:
+    from vpn_bypass_manager.adapters.v2rayn import UNGROUPED_SUB_LABEL, UNNAMED_SUB_LABEL
+
+    v2_dir = _make_fake_fork_install(
+        tmp_path / "v2_sub",
+        [
+            ("1", "DE-Fast", 5, "s_a", "SECRET-P1"),
+            ("2", "US-Work", 5, "s_b", "SECRET-P2"),
+            ("3", "NL-Backup", 3, "s_c", "SECRET-P3"),
+            ("4", "Orphan-Srv", 5, "deleted_sub_id", "SECRET-P4"),
+            ("5", "Manual-Srv", 5, "", "SECRET-P5"),
+            ("6", "NoName-Srv", 5, "s_empty", "SECRET-P6"),
+        ],
+    )
+    # Add SubItem table with secret Url/Headers columns, duplicate Remarks, emoji, and empty Remarks
+    conn = sqlite3.connect(str(v2_dir / "guiConfigs" / "guiNDB.db"))
+    conn.execute(
+        """
+        CREATE TABLE SubItem (
+            Id TEXT PRIMARY KEY,
+            Remarks TEXT,
+            Sort INTEGER,
+            Url TEXT,
+            MoreUrl TEXT,
+            RequestHeaders TEXT,
+            UserAgent TEXT
+        )
+        """
+    )
+    conn.executemany(
+        "INSERT INTO SubItem VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [
+            ("s_a", "🇩🇪 MySub", 1, "https://secret.invalid/sub-a?token=XYZ", "https://more.invalid", "Authorization: Bearer SECRET", "CustomUA"),
+            ("s_b", "🇩🇪 MySub", 2, "https://secret.invalid/sub-b?token=ABC", "", "", ""),
+            ("s_c", "Fast-Nodes", 3, "https://secret.invalid/sub-c", "", "", ""),
+            ("s_empty", "   ", 4, "https://secret.invalid/sub-empty", "", "", ""),
+        ],
+    )
+    conn.commit()
+    conn.close()
+
+    adapter = V2RayNAdapter(v2rayn_dir=v2_dir)
+    groups = adapter.list_subscription_groups()
+    assert len(groups) == 4
+    # Duplicate SubItem.Remarks disambiguated by Id order without collapsing distinct groups
+    assert groups[0].sub_id == "s_a" and groups[0].remarks == "🇩🇪 MySub (1)"
+    assert groups[1].sub_id == "s_b" and groups[1].remarks == "🇩🇪 MySub (2)"
+    assert groups[2].sub_id == "s_c" and groups[2].remarks == "Fast-Nodes"
+    assert groups[3].sub_id == "s_empty" and groups[3].remarks == UNNAMED_SUB_LABEL
+    for g in groups:
+        assert "secret.invalid" not in repr(g)
+        assert "Bearer" not in repr(g)
+
+    profs = adapter.list_available_profiles()
+    by_id = {p.index_id: p for p in profs}
+    assert by_id["1"].sub_name == "🇩🇪 MySub (1)"
+    assert by_id["2"].sub_name == "🇩🇪 MySub (2)"
+    assert by_id["3"].sub_name == "Fast-Nodes"
+    assert by_id["4"].sub_name == UNGROUPED_SUB_LABEL and by_id["4"].sub_id == ""
+    assert by_id["5"].sub_name == UNGROUPED_SUB_LABEL and by_id["5"].sub_id == ""
+    assert by_id["6"].sub_name == UNNAMED_SUB_LABEL
+    for p in profs:
+        assert "SECRET" not in repr(p)
+        assert "secret.invalid" not in repr(p)
+
+    # Verify grouped PolicyDialog UI: non-selectable headers, group chips, progressive disclosure
+    app = QApplication.instance() or QApplication([])
+    reg = DomainRegistry(tmp_path / "data")
+    dlg = PolicyDialog(reg, {"v2rayn": profs, "pattn": []})
+    assert dlg.more_panel.isHidden()  # collapsed by default
+    assert not dlg.group_scroll.isHidden()
+    assert len(dlg._group_buttons) == 1 + 5  # "همه" + 4 subs + ungrouped
+
+    # Quick example chip appends domain cleanly
+    dlg._append_target("spotify.com")
+    assert "spotify.com" in dlg.targets_edit.toPlainText()
+
+    # Headers must be non-selectable (ItemFlag.NoItemFlags)
+    header_count = 0
+    server_count = 0
+    for i in range(dlg.profile_list.count()):
+        it = dlg.profile_list.item(i)
+        if it.flags() & Qt.ItemFlag.ItemIsSelectable:
+            server_count += 1
+        else:
+            header_count += 1
+    assert header_count == 5
+    assert server_count == 6
+
+    # Group chip filtering narrows cleanly to Fast-Nodes (1 server, no header)
+    dlg._on_group_chip_clicked("sub:s_c")
+    app.processEvents()
+    assert dlg.profile_list.count() == 1
+    assert dlg.profile_list.item(0).data(Qt.ItemDataRole.UserRole) == "NL-Backup"
+
+    # Toggle "تنظیمات بیشتر"
+    dlg.more_btn.setChecked(True)
+    app.processEvents()
+    assert not dlg.more_panel.isHidden()
+    dlg.close()
+
+
+def test_restore_pre_policy_snapshot_clears_stale_policies(tmp_path: Path) -> None:
+    reg = DomainRegistry(tmp_path / "data")
+    reg.add_rule("sbu.ac.ir", include_subdomains=True)
+    pre_policy_snapshot = reg.to_dict()
+    pre_policy_snapshot.pop("routing_policies", None)
+
+    reg.add_policy("Stale Policy", "domain", ["openai.com"], "NL-AI")
+    assert len(reg.routing_policies) == 1
+
+    reg.load_snapshot(pre_policy_snapshot)
+    assert reg.routing_policies == []
+    assert [r.domain for r in reg.rules] == ["sbu.ac.ir"]
 

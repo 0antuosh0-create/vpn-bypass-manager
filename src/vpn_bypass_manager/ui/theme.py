@@ -527,6 +527,65 @@ def build_stylesheet(theme_name: str, font_family: str = "Vazirmatn UI") -> str:
         background-color: {p['selection']};
         border: 1px solid {p['accent_border']};
     }}
+    QPushButton#GroupChip {{
+        background-color: transparent;
+        border: 1px solid {p['border']};
+        border-radius: 5px;
+        padding: 2px 9px;
+        min-height: 18px;
+        color: {p['muted']};
+        font-size: 10.5px;
+        font-weight: 500;
+    }}
+    QPushButton#GroupChip:hover {{
+        border-color: {p['border_strong']};
+        color: {p['text']};
+        background-color: {p['surface_alt']};
+    }}
+    QPushButton#GroupChip:checked {{
+        background-color: {p['surface_alt']};
+        border: 1px solid {p['border_strong']};
+        color: {p['text']};
+        font-weight: 600;
+    }}
+    QPushButton#QuickChip {{
+        background-color: transparent;
+        border: 1px dashed {p['border_strong']};
+        border-radius: 5px;
+        padding: 1px 8px;
+        min-height: 16px;
+        color: {p['muted']};
+        font-size: 10.5px;
+    }}
+    QPushButton#QuickChip:hover {{
+        border-style: solid;
+        border-color: {p['accent_border']};
+        color: {p['accent']};
+        background-color: {p['accent_soft']};
+    }}
+    QPushButton#DisclosureBtn {{
+        background-color: transparent;
+        border: none;
+        padding: 2px 0px;
+        min-height: 18px;
+        color: {p['muted']};
+        font-size: 11px;
+        font-weight: 500;
+        text-align: right;
+    }}
+    QPushButton#DisclosureBtn:hover {{
+        color: {p['text']};
+    }}
+    QFrame#GroupHeaderRow {{
+        background-color: {p['surface_alt']};
+        border-bottom: 1px solid {p['hairline']};
+        border-radius: 4px;
+    }}
+    QLabel#GroupHeaderLabel {{
+        color: {p['muted']};
+        font-size: 10.5px;
+        font-weight: 600;
+    }}
     QPushButton:focus {{
         border: 1px solid {p['focus']};
     }}
