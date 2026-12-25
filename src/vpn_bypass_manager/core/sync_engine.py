@@ -484,13 +484,25 @@ class SyncEngine:
             except OSError:
                 pass
 
-        self.registry.record_operation(
-            action="sync",
-            status=status_str,
-            summary=operation_label,
-            backup_id=backup_record.backup_id if backup_record else "",
-            details=" | ".join(f"{r.display_name}: {r.message}" for r in all_results),
-        )
+        any_modified = any(bool(r.modified_files) for r in results)
+        if any_modified or any_fail or skipped_failed:
+            self.registry.record_operation(
+                action="sync",
+                status=status_str,
+                summary=operation_label,
+                backup_id=backup_record.backup_id if backup_record else "",
+                details=" | ".join(f"{r.display_name}: {r.message}" for r in all_results),
+            )
+        elif backup_record is not None:
+            # Clean up redundant snapshot when every client was already identical (no-op sync)
+            try:
+                snap_dir = self.backup_manager._safe_backup_dir(backup_record.backup_id)
+                if snap_dir is not None and snap_dir.is_dir():
+                    import shutil
+                    shutil.rmtree(snap_dir, ignore_errors=True)
+                backup_record = None
+            except OSError:
+                pass
         return backup_record, all_results
 
     def restore_snapshot(

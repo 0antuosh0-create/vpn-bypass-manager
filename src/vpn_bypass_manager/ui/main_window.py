@@ -828,13 +828,17 @@ class MainWindow(QMainWindow):
             if fork_restart:
                 target = fork_restart[0]
                 self._restart_banner_client_id = target.client_id
-                self.sync_banner_action_btn.setText(f"راه‌اندازی مجدد {target.display_name} (UAC)")
+                self.sync_banner_action_btn.setText(f"اعمال و راه‌اندازی مجدد {target.display_name}")
             names = "، ".join(d.display_name for d in restart_drifts)
             self._show_sync_banner(
-                f"قوانین در فایل ذخیره شده‌اند، اما {names} برای اعمال زنده نیاز به راه‌اندازی مجدد دارد.",
-                kind="warn",
+                f"تغییرات ذخیره شدند — پس از پایان ویرایش‌ها، برای اعمال زنده روی {names} راه‌اندازی مجدد کنید.",
+                kind="info",
                 show_restart_btn=bool(fork_restart),
             )
+        elif self.sync_banner.isVisible() and self.sync_banner_action_btn.isVisible():
+            # Auto-clear the restart banner as soon as the client reloads or no diff remains
+            self.sync_banner_action_btn.hide()
+            self.sync_banner.hide()
 
     def _show_sync_banner(
         self,
@@ -1047,20 +1051,29 @@ class MainWindow(QMainWindow):
         self._set_sync_busy(False)
         self._update_topbar(self._last_statuses)
 
+        any_modified = any(bool(r.modified_files) for r in results)
         if has_error:
             self._show_sync_banner("همگام‌سازی با خطا مواجه شد. جزئیات را در بخش گزارش بررسی کنید.", kind="err")
             self.show_toast("همگام‌سازی با خطا مواجه شد.", kind="err", duration_ms=4500)
         elif needs_fork_restart:
             first_cid, first_name = needs_fork_restart[0]
             self._restart_banner_client_id = first_cid
-            self.sync_banner_action_btn.setText(f"راه‌اندازی مجدد {first_name} (UAC)")
+            self.sync_banner_action_btn.setText(f"اعمال و راه‌اندازی مجدد {first_name}")
             r_names = "، ".join(n for _, n in needs_fork_restart)
             self._show_sync_banner(
-                f"قوانین ذخیره و تأیید شدند؛ برای بارگذاری زنده در {r_names} نیاز به راه‌اندازی مجدد (UAC) است.",
-                kind="warn",
+                f"تغییرات ذخیره شدند — پس از پایان ویرایش‌ها، برای اعمال زنده روی {r_names} راه‌اندازی مجدد کنید.",
+                kind="info",
                 show_restart_btn=True,
             )
-            self.show_toast(f"قوانین ذخیره شد؛ راه‌اندازی مجدد {r_names} لازم است.", kind="warn", duration_ms=4200)
+            self.show_toast(
+                f"ذخیره شد — پس از پایان ویرایش‌ها، {r_names} را راه‌اندازی مجدد کنید.",
+                kind="info",
+                duration_ms=2800,
+            )
+        elif results and not any_modified:
+            self.sync_banner_action_btn.hide()
+            self.sync_banner.hide()
+            self.show_toast("همگام است — تغییری لازم نبود.", kind="ok", duration_ms=2200)
         elif all_verified and results:
             self._show_sync_banner("همگام‌سازی انجام شد و با بررسی مجدد تأیید شد.", kind="ok")
             self.show_toast("همگام‌سازی انجام و تأیید شد.", kind="ok")

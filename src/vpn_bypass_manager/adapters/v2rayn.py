@@ -213,6 +213,9 @@ class V2RayNAdapter(VpnClientAdapter):
     def __init__(self, v2rayn_dir: Path | None = None) -> None:
         self._explicit_dir = v2rayn_dir
         self._cached_dir: Path | None = None
+        # Tracks {(core_pid, start_time), ...} that were running when we last wrote a real routing diff.
+        # Auto-clears the moment the core reloads or restarts (PID or start_time changes).
+        self._dirty_core_snapshot: frozenset[tuple[int, int]] | None = None
 
     @property
     def base_dir(self) -> Path | None:
@@ -375,6 +378,48 @@ class V2RayNAdapter(VpnClientAdapter):
                 return True
         return False
 
+    def _current_core_snapshot(
+        self,
+        process_snapshot: dict[str, list[int]] | None = None,
+    ) -> frozenset[tuple[int, int]]:
+        """Return frozenset of (pid, rounded_start_time) for this install's running core processes."""
+        shared_cores = {"xray.exe", "sing-box.exe", "mihomo.exe"}
+        pids = find_running_pids(list(self.core_exes), process_snapshot=process_snapshot)
+        base_prefix = (str(self.base_dir).lower().rstrip("\\") + "\\") if self.base_dir else ""
+        from vpn_bypass_manager.adapters.elevation import _get_process_executable_path
+
+        out: set[tuple[int, int]] = set()
+        for cexe in self.core_exes:
+            cexe_low = cexe.lower()
+            for pid in pids.get(cexe_low, []):
+                if base_prefix:
+                    exe_path = _get_process_executable_path(pid).lower()
+                    if exe_path:
+                        if not exe_path.startswith(base_prefix):
+                            continue
+                    elif self.strict_own_process_only and cexe_low in shared_cores:
+                        continue
+                st = get_process_start_time(pid)
+                out.add((pid, int(st) if st is not None else 0))
+        return frozenset(out)
+
+    def _is_core_still_dirty(
+        self,
+        process_snapshot: dict[str, list[int]] | None = None,
+    ) -> bool:
+        """True only if a core process active during our last real config write is still running."""
+        if not self._dirty_core_snapshot:
+            return False
+        cur = self._current_core_snapshot(process_snapshot=process_snapshot)
+        if not cur or not (cur & self._dirty_core_snapshot):
+            # Core exited or restarted/reloaded -> auto-clear stale dirty state
+            self._dirty_core_snapshot = None
+            return False
+        return True
+
+    def _canonical_json(self, obj: Any) -> str:
+        return json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
     def _config_newer_than_running_core(
         self,
         process_snapshot: dict[str, list[int]] | None = None,
@@ -467,23 +512,41 @@ class V2RayNAdapter(VpnClientAdapter):
                 if bin_cfg is None:
                     warnings.append(f"فایل binConfigs/config.json در {self.display_name} قابل خواندن نیست.")
                 else:
+                    routing_obj = bin_cfg.get("routing") if isinstance(bin_cfg.get("routing"), dict) else {}
                     bin_domains: set[str] = set()
-                    for r in bin_cfg.get("routing", {}).get("rules", []):
+                    bin_procs: set[str] = set()
+                    for r in routing_obj.get("rules") or []:
+                        if not isinstance(r, dict):
+                            continue
                         if r.get("outboundTag") == "direct":
-                            for d in r.get("domain", []):
+                            for d in r.get("domain") or []:
                                 parsed = _parse_xray_domain(str(d), managed)
                                 if parsed:
                                     bin_domains.add(parsed.domain)
+                            for p_tok in r.get("process") or []:
+                                exe = _extract_exe_from_process_token(str(p_tok))
+                                if exe:
+                                    bin_procs.add(exe)
                     if not managed.issubset(bin_domains):
                         restart_required = True
                         warnings.append(
-                            f"پایگاه داده {self.display_name} به‌روز شده است، اما برنامه در حال اجراست و برای بارگذاری قوانین جدید نیاز به راه‌اندازی مجدد دارد."
+                            f"پایگاه داده {self.display_name} به‌روز شده است؛ پس از پایان ویرایش‌ها، برای اعمال زنده راه‌اندازی مجدد کنید."
                         )
-                if not restart_required and self._config_newer_than_running_core(process_snapshot=process_snapshot):
-                    restart_required = True
-                    warnings.append(
-                        f"تنظیمات {self.display_name} پس از شروع هسته فعلی تغییر کرده‌اند (مثلاً قوانین دانلود یا BitTorrent)؛ برای اعمال زنده نیاز به راه‌اندازی مجدد است."
-                    )
+                    elif self._is_core_still_dirty(process_snapshot=process_snapshot):
+                        restart_required = True
+                        warnings.append(
+                            f"تغییرات اخیر در فایل‌های {self.display_name} ذخیره شده‌اند؛ پس از پایان ویرایش‌ها، برای اعمال زنده راه‌اندازی مجدد کنید."
+                        )
+                    else:
+                        # Content-based check for process rules written earlier (ignores mtime & unrelated DB writes)
+                        db_procs = {p.lower() for p in self.read_bypass_programs()}
+                        if db_procs and not db_procs.issubset(bin_procs):
+                            restart_required = True
+                            warnings.append(
+                                f"قوانین برنامه‌های دانلود در پایگاه داده {self.display_name} با config.json فعلی متفاوت است؛ برای اعمال زنده راه‌اندازی مجدد کنید."
+                            )
+            elif not v2_running:
+                self._dirty_core_snapshot = None
 
             if v2_running:
                 if elevated:
@@ -792,11 +855,12 @@ class V2RayNAdapter(VpnClientAdapter):
             a.exe_name.lower() for a in desired_apps
         }
 
-        # Step 1: Validate binConfigs/config.json FIRST before committing guiNDB.db!
+        # Step 1: Build & validate binConfigs/config.json FIRST before committing guiNDB.db!
+        orig_bin_cfg: dict[str, Any] | None = None
         validated_bin_cfg: dict[str, Any] | None = None
         if self.bin_config_path and self.bin_config_path.exists():
-            bin_cfg = self._read_bin_config()
-            if bin_cfg is None:
+            orig_bin_cfg = self._read_bin_config()
+            if orig_bin_cfg is None:
                 return ClientSyncResult(
                     client_id=self.client_id,
                     display_name=self.display_name,
@@ -804,7 +868,7 @@ class V2RayNAdapter(VpnClientAdapter):
                     message="خواندن فایل binConfigs/config.json ناموفق بود؛ تغییری در پایگاه داده اعمال نشد.",
                 )
             validated_bin_cfg = self._build_updated_bin_config(
-                bin_cfg=bin_cfg,
+                bin_cfg=orig_bin_cfg,
                 desired_tokens=desired_tokens,
                 tokens_to_remove=tokens_to_remove,
                 desired_process_tokens=desired_process_tokens,
@@ -812,14 +876,15 @@ class V2RayNAdapter(VpnClientAdapter):
                 route_bittorrent_direct=route_bittorrent_direct,
                 previously_managed_bittorrent=previously_managed_bittorrent,
             )
-            ok_test, err_test = self.validate_xray_config(validated_bin_cfg)
-            if not ok_test:
-                return ClientSyncResult(
-                    client_id=self.client_id,
-                    display_name=self.display_name,
-                    success=False,
-                    message=f"اعتبارسنجی پیکربندی Xray ناموفق بود: {err_test}",
-                )
+            if self._canonical_json(validated_bin_cfg) != self._canonical_json(orig_bin_cfg):
+                ok_test, err_test = self.validate_xray_config(validated_bin_cfg)
+                if not ok_test:
+                    return ClientSyncResult(
+                        client_id=self.client_id,
+                        display_name=self.display_name,
+                        success=False,
+                        message=f"اعتبارسنجی پیکربندی Xray ناموفق بود: {err_test}",
+                    )
 
         # Step 2: Build cleaned active RoutingItem rules
         cleaned_rules: list[dict[str, Any]] = []
@@ -914,30 +979,38 @@ class V2RayNAdapter(VpnClientAdapter):
                 },
             )
 
-        # Step 3: Commit active RoutingItem in SQLite inside a transaction
-        conn: sqlite3.Connection | None = None
-        try:
-            conn = sqlite3.connect(str(self.db_path), timeout=5.0)
-            with conn:
-                conn.execute(
-                    "UPDATE RoutingItem SET ruleSet=?, ruleNum=? WHERE id=?",
-                    (json.dumps(cleaned_rules, ensure_ascii=False), len(cleaned_rules), row_id),
-                )
-        except sqlite3.Error as exc:
-            return ClientSyncResult(
-                client_id=self.client_id,
-                display_name=self.display_name,
-                success=False,
-                message=f"خطا در نوشتن پایگاه داده guiNDB.db (ممکن است قفل باشد): {exc}",
-            )
-        finally:
-            if conn is not None:
-                conn.close()
-
-        modified_files = [str(self.db_path)]
+        # Step 3: Compare real content diffs so no-op syncs never write files or nag for restarts!
+        db_changed = self._canonical_json(cleaned_rules) != self._canonical_json(rules_list)
+        bin_changed = (
+            validated_bin_cfg is not None
+            and orig_bin_cfg is not None
+            and self._canonical_json(validated_bin_cfg) != self._canonical_json(orig_bin_cfg)
+        )
+        modified_files: list[str] = []
         warnings: list[str] = []
 
-        if validated_bin_cfg is not None and self.bin_config_path is not None:
+        if db_changed:
+            conn: sqlite3.Connection | None = None
+            try:
+                conn = sqlite3.connect(str(self.db_path), timeout=5.0)
+                with conn:
+                    conn.execute(
+                        "UPDATE RoutingItem SET ruleSet=?, ruleNum=? WHERE id=?",
+                        (json.dumps(cleaned_rules, ensure_ascii=False), len(cleaned_rules), row_id),
+                    )
+            except sqlite3.Error as exc:
+                return ClientSyncResult(
+                    client_id=self.client_id,
+                    display_name=self.display_name,
+                    success=False,
+                    message=f"خطا در نوشتن پایگاه داده guiNDB.db (ممکن است قفل باشد): {exc}",
+                )
+            finally:
+                if conn is not None:
+                    conn.close()
+            modified_files.append(str(self.db_path))
+
+        if bin_changed and validated_bin_cfg is not None and self.bin_config_path is not None:
             try:
                 atomic_write_json(self.bin_config_path, validated_bin_cfg)
             except OSError as exc:
@@ -958,33 +1031,54 @@ class V2RayNAdapter(VpnClientAdapter):
             )
 
         # Protect in-memory guiNConfig.json when client is actively running!
-        v2_running, _, elevated = self._is_running_info()
+        v2_running, core_running, elevated = self._is_running_info()
         restart_required = False
-        if v2_running:
-            restart_required = True
-            if elevated:
-                warnings.append(
-                    f"{self.display_name} با دسترسی Administrator باز است. برای جلوگیری از بازنویسی تنظیمات در حافظه، فایل guiNConfig.json تغییر داده نشد؛ لطفاً پس از بستن {self.display_name} یک‌بار همگام‌سازی را بزنید یا برنامه را مجدداً راه‌اندازی کنید."
+        if not db_changed and not bin_changed:
+            if v2_running:
+                restart_required = self._is_core_still_dirty()
+                msg = (
+                    f"تنظیمات {self.display_name} از قبل در فایل‌ها ذخیره است؛ پس از پایان ویرایش‌ها، برای اعمال زنده راه‌اندازی مجدد کنید."
+                    if restart_required
+                    else f"تنظیمات {self.display_name} از قبل همگام بود؛ نیازی به تغییر یا راه‌اندازی مجدد نیست."
                 )
             else:
-                warnings.append(
-                    f"{self.display_name} در حال اجراست؛ قانون در پایگاه داده ذخیره شد اما برای اعمال در حافظه برنامه و بروزرسانی استثناهای System Proxy نیاز به راه‌اندازی مجدد {self.display_name} است."
-                )
-            msg = f"پروفایل فعال ({row_remarks}) در guiNDB.db به‌روز شد؛ برای اعمال کامل، {self.display_name} را مجدداً راه‌اندازی کنید."
+                self._dirty_core_snapshot = None
+                gui_changed = self._update_system_proxy_exceptions(enabled_rules, tokens_to_remove)
+                if gui_changed and self.gui_config_path and self.gui_config_path.exists():
+                    modified_files.append(str(self.gui_config_path))
+                msg = f"تنظیمات {self.display_name} از قبل همگام بود؛ نیازی به تغییر نیست."
+        elif v2_running:
+            core_snap = self._current_core_snapshot()
+            if core_snap:
+                self._dirty_core_snapshot = core_snap
+                restart_required = True
+            elif core_running:
+                restart_required = True
+            else:
+                # GUI is open without a running core: next connect will read fresh rules automatically
+                self._dirty_core_snapshot = None
+                restart_required = False
+            if restart_required:
+                msg = f"تغییرات در فایل‌های {self.display_name} ذخیره شدند؛ پس از پایان ویرایش‌ها، برای اعمال زنده راه‌اندازی مجدد کنید."
+            else:
+                msg = f"تغییرات در پروفایل فعال ({row_remarks}) ذخیره شدند؛ در اتصال بعدی هسته اعمال می‌شوند."
         else:
-            self._update_system_proxy_exceptions(enabled_rules, tokens_to_remove)
-            if self.gui_config_path and self.gui_config_path.exists():
+            self._dirty_core_snapshot = None
+            gui_changed = self._update_system_proxy_exceptions(enabled_rules, tokens_to_remove)
+            if gui_changed and self.gui_config_path and self.gui_config_path.exists():
                 modified_files.append(str(self.gui_config_path))
             msg = f"قوانین در پروفایل فعال ({row_remarks}) و SystemProxyExceptions ذخیره شدند."
 
         logger.info(
-            "%s synced %d domain rules, %d download apps, bt_direct=%s (running=%s, elevated=%s)",
+            "%s synced %d domain rules, %d download apps, bt_direct=%s (db_changed=%s, bin_changed=%s, running=%s, restart_required=%s)",
             self.display_name,
             len(enabled_rules),
             len(desired_apps),
             route_bittorrent_direct,
+            db_changed,
+            bin_changed,
             v2_running,
-            elevated,
+            restart_required,
         )
         return ClientSyncResult(
             client_id=self.client_id,
@@ -1000,12 +1094,12 @@ class V2RayNAdapter(VpnClientAdapter):
         self,
         enabled_rules: list[DomainRule],
         domains_to_clean: set[str],
-    ) -> None:
+    ) -> bool:
         if not self.gui_config_path or not self.gui_config_path.exists():
-            return
+            return False
         gui_cfg = self._read_gui_config()
         if not gui_cfg:
-            return
+            return False
 
         if not isinstance(gui_cfg.get("SystemProxyItem"), dict):
             gui_cfg["SystemProxyItem"] = {}
@@ -1026,8 +1120,12 @@ class V2RayNAdapter(VpnClientAdapter):
                 if tok not in cleaned:
                     cleaned.append(tok)
 
-        sys_item["SystemProxyExceptions"] = ";".join(cleaned)
+        new_val = ";".join(cleaned)
+        if new_val == raw_exc:
+            return False
+        sys_item["SystemProxyExceptions"] = new_val
         atomic_write_json(self.gui_config_path, gui_cfg)
+        return True
 
     def verify_domain(
         self,
