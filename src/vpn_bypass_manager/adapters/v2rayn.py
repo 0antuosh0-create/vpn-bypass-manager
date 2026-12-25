@@ -1495,9 +1495,12 @@ class V2RayNAdapter(VpnClientAdapter):
         if not gui_cfg:
             return False
 
-        if not isinstance(gui_cfg.get("SystemProxyItem"), dict):
-            gui_cfg["SystemProxyItem"] = {}
-        sys_item = gui_cfg["SystemProxyItem"]
+        # Never mutate the stat-cached dict in place (protects cache on no-op returns or write errors)
+        sys_item = (
+            dict(gui_cfg["SystemProxyItem"])
+            if isinstance(gui_cfg.get("SystemProxyItem"), dict)
+            else {}
+        )
         raw_exc = str(sys_item.get("SystemProxyExceptions") or "")
         items = [x.strip() for x in raw_exc.split(";") if x.strip()]
 
@@ -1518,7 +1521,9 @@ class V2RayNAdapter(VpnClientAdapter):
         if new_val == raw_exc:
             return False
         sys_item["SystemProxyExceptions"] = new_val
-        atomic_write_json(self.gui_config_path, gui_cfg)
+        updated_cfg = dict(gui_cfg)
+        updated_cfg["SystemProxyItem"] = sys_item
+        atomic_write_json(self.gui_config_path, updated_cfg)
         self._invalidate_read_caches()
         return True
 
