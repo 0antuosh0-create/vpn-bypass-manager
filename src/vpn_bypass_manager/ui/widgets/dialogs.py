@@ -554,15 +554,11 @@ class PolicyDialog(QDialog):
         self.targets_edit.textChanged.connect(self._update_hints)
         self.name_edit.textEdited.connect(lambda _t: setattr(self, "_user_edited_name", True))
 
-        # Enable "فقط نام‌های یکتا" by default only when unique servers exist (and not editing a duplicate)
+        # Keep "فقط نام‌های یکتا" OFF by default so no server is silently hidden on open
         scoped_init = self._scoped_profiles()
-        has_unique = any(not p.is_duplicate for p in scoped_init)
         has_dup = any(p.is_duplicate for p in scoped_init)
-        editing_dup = bool(
-            policy and any(p.remarks == policy.outbound_remark and p.is_duplicate for p in scoped_init)
-        )
         self.unique_only_btn.blockSignals(True)
-        self.unique_only_btn.setChecked(has_unique and has_dup and not editing_dup)
+        self.unique_only_btn.setChecked(False)
         self.unique_only_btn.setVisible(bool(scoped_init) and has_dup)
         self.unique_only_btn.blockSignals(False)
 
@@ -661,14 +657,25 @@ class PolicyDialog(QDialog):
         self._update_hints()
 
     def _scoped_profiles(self) -> list[ProfileSummary]:
+        """Return every profile for the active client scope without dropping duplicate Remarks.
+
+        When viewing both clients, only merge identical cross-client occurrences sharing the
+        same (sub_id, remarks, config_type, occurrence_index) so duplicates within or across
+        subscriptions are never silently swallowed.
+        """
         tclient = str(self.client_combo.currentData() or "both")
         clients = ("v2rayn", "pattn") if tclient == "both" else (tclient,)
-        merged: dict[str, ProfileSummary] = {}
+        merged: dict[tuple[str, str, int, int], ProfileSummary] = {}
         for cid in clients:
+            seen_occ: dict[tuple[str, str, int], int] = {}
             for p in self.profiles_by_client.get(cid, []):
-                prev = merged.get(p.remarks)
+                base_key = (p.sub_id or "", p.remarks, p.config_type)
+                occ = seen_occ.get(base_key, 0)
+                seen_occ[base_key] = occ + 1
+                key = (base_key[0], base_key[1], base_key[2], occ)
+                prev = merged.get(key)
                 if prev is None:
-                    merged[p.remarks] = ProfileSummary(
+                    merged[key] = ProfileSummary(
                         index_id=p.index_id,
                         remarks=p.remarks,
                         config_type=p.config_type,
@@ -828,18 +835,22 @@ class PolicyDialog(QDialog):
         self.manual_remark_edit.setVisible(not has_any)
         self.empty_profiles_lbl.setVisible(not has_any)
 
+        self._last_visible_server_count = 0
+        self._last_group_total_count = 0
         # Group filtered servers while preserving SubItem Sort order
         bucketed: dict[str, tuple[str, int, list[ProfileSummary]]] = {}
         for p in profs:
             gk = self._group_key(p)
             if self._active_group_key and gk != self._active_group_key:
                 continue
+            self._last_group_total_count += 1
             if unique_only and p.is_duplicate:
                 continue
             if query:
                 hay = f"{p.remarks} {p.protocol_label} {p.sub_name}".lower()
                 if query not in hay:
                     continue
+            self._last_visible_server_count += 1
             if gk not in bucketed:
                 bucketed[gk] = (self._group_label(p), p.sub_sort, [p])
             else:
@@ -983,9 +994,19 @@ class PolicyDialog(QDialog):
         else:
             self.status_banner.hide()
 
-        if remark and not self.profile_list.isHidden():
-            self.selected_server_lbl.setText(f"سرور انتخاب‌شده: \u2066{remark}\u2069")
-            self.selected_server_lbl.show()
+        if not self.profile_list.isHidden():
+            vis_cnt = getattr(self, "_last_visible_server_count", 0)
+            grp_cnt = getattr(self, "_last_group_total_count", 0)
+            parts: list[str] = []
+            if grp_cnt and vis_cnt < grp_cnt:
+                parts.append(f"نمایش {fa_num(vis_cnt)} از {fa_num(grp_cnt)}")
+            if remark:
+                parts.append(f"سرور انتخاب‌شده: \u2066{remark}\u2069")
+            if parts:
+                self.selected_server_lbl.setText("  •  ".join(parts))
+                self.selected_server_lbl.show()
+            else:
+                self.selected_server_lbl.hide()
         else:
             self.selected_server_lbl.hide()
 

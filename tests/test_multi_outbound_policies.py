@@ -629,8 +629,8 @@ def test_subdomain_overlap_and_policy_dialog_ux_edge_cases(tmp_path: Path) -> No
     assert dlg_many._current_raw_remark() == "Server-184"
     dlg_many.close()
 
-    # Both clients present with duplicates -> "فقط نام‌های یکتا" defaults ON & hides dupes;
-    # clicking a v2rayN-only server auto-selects v2rayn (zero spurious "not found in PattN" banner)
+    # Both clients present with duplicates -> "فقط نام‌های یکتا" defaults OFF so nothing is hidden;
+    # toggling ON hides dupes and shows "نمایش X از Y"; clicking a v2rayN-only server auto-selects v2rayn
     mixed = {
         "v2rayn": [
             ProfileSummary("1", "Only-V2", 5, "s1", "v2rayn", duplicate_count=1),
@@ -643,13 +643,22 @@ def test_subdomain_overlap_and_policy_dialog_ux_edge_cases(tmp_path: Path) -> No
     }
     dlg_mix = PolicyDialog(reg, mixed)
     assert dlg_mix.client_combo.currentData() == "both"
-    assert dlg_mix.unique_only_btn.isChecked()
+    assert not dlg_mix.unique_only_btn.isChecked()
+    all_srv = [
+        dlg_mix.profile_list.item(i).data(Qt.ItemDataRole.UserRole)
+        for i in range(dlg_mix.profile_list.count())
+        if dlg_mix.profile_list.item(i).flags() & Qt.ItemFlag.ItemIsSelectable
+    ]
+    assert all_srv == ["Only-V2", "Shared-Srv", "Dup-Srv"]
+    dlg_mix.unique_only_btn.setChecked(True)
+    app.processEvents()
     visible_names = [
         dlg_mix.profile_list.item(i).data(Qt.ItemDataRole.UserRole)
         for i in range(dlg_mix.profile_list.count())
         if dlg_mix.profile_list.item(i).flags() & Qt.ItemFlag.ItemIsSelectable
     ]
     assert visible_names == ["Only-V2", "Shared-Srv"]
+    assert "نمایش" in dlg_mix.selected_server_lbl.text()
     # First selectable server row (skips non-selectable group header)
     first_srv_row = next(
         i for i in range(dlg_mix.profile_list.count())
@@ -790,4 +799,69 @@ def test_restore_pre_policy_snapshot_clears_stale_policies(tmp_path: Path) -> No
     reg.load_snapshot(pre_policy_snapshot)
     assert reg.routing_policies == []
     assert [r.domain for r in reg.rules] == ["sbu.ac.ir"]
+
+
+def test_subscription_keeps_all_10_servers_including_duplicates_and_mixed_types(tmp_path: Path) -> None:
+    profiles = [
+        # Sub-A (4 servers, shares "DE-Node" with Sub-B)
+        ("a1", "DE-Node", 5, "sub_a", "s"),
+        ("a2", "US-Alpha", 5, "sub_a", "s"),
+        ("a3", "FI-Alpha", 6, "sub_a", "s"),
+        ("a4", "UK-Alpha", 7, "sub_a", "s"),
+        # Sub-B (10 servers: 3 dup of Sub-A, 3 identical within Sub-B, 4 unique mixed ConfigTypes)
+        ("b1", "DE-Node", 5, "sub_b", "s"),
+        ("b2", "DE-Node", 6, "sub_b", "s"),
+        ("b3", "DE-Node", 5, "sub_b", "s"),
+        ("b4", "NL-Same", 5, "sub_b", "s"),
+        ("b5", "NL-Same", 5, "sub_b", "s"),
+        ("b6", "NL-Same", 5, "sub_b", "s"),
+        ("b7", "HY2-Unique", 7, "sub_b", "s"),
+        ("b8", "WG-Unique", 9, "sub_b", "s"),
+        ("b9", "Trojan-Unique", 6, "sub_b", "s"),
+        ("b10", "Custom-Unique", 2, "sub_b", "s"),
+    ]
+    v2_dir = _make_fake_fork_install(tmp_path / "v2_10", profiles)
+    conn = sqlite3.connect(str(v2_dir / "guiConfigs" / "guiNDB.db"))
+    conn.execute("CREATE TABLE SubItem (Id TEXT PRIMARY KEY, Remarks TEXT, Sort INTEGER)")
+    conn.executemany(
+        "INSERT INTO SubItem VALUES (?, ?, ?)",
+        [("sub_a", "Sub-A", 1), ("sub_b", "Sub-B", 2)],
+    )
+    conn.commit()
+    conn.close()
+
+    adapter = V2RayNAdapter(v2rayn_dir=v2_dir)
+    loaded = adapter.list_available_profiles()
+    assert len(loaded) == 14
+    assert sum(1 for p in loaded if p.sub_id == "sub_b") == 10
+
+    app = QApplication.instance() or QApplication([])
+    reg = DomainRegistry(tmp_path / "data")
+    dlg = PolicyDialog(reg, {"v2rayn": loaded, "pattn": []})
+    assert not dlg.unique_only_btn.isChecked()
+    chip_texts = [b.text() for b in dlg._group_buttons]
+    assert any("۱۴" in t for t in chip_texts)
+    assert any("Sub-B" in t and "۱۰" in t for t in chip_texts)
+
+    # Filter to Sub-B -> ALL 10 servers must be rendered (none dropped!)
+    dlg._on_group_chip_clicked("sub:sub_b")
+    app.processEvents()
+    sub_b_rows = [
+        dlg.profile_list.item(i).data(Qt.ItemDataRole.UserRole)
+        for i in range(dlg.profile_list.count())
+        if dlg.profile_list.item(i).flags() & Qt.ItemFlag.ItemIsSelectable
+    ]
+    assert len(sub_b_rows) == 10
+
+    # Turning "فقط نام‌های یکتا" ON filters to the 4 unique servers with clear count indicator
+    dlg.unique_only_btn.setChecked(True)
+    app.processEvents()
+    unique_rows = [
+        dlg.profile_list.item(i).data(Qt.ItemDataRole.UserRole)
+        for i in range(dlg.profile_list.count())
+        if dlg.profile_list.item(i).flags() & Qt.ItemFlag.ItemIsSelectable
+    ]
+    assert sorted(unique_rows) == ["Custom-Unique", "HY2-Unique", "Trojan-Unique", "WG-Unique"]
+    assert "۴ از ۱۰" in dlg.selected_server_lbl.text()
+    dlg.close()
 
