@@ -701,6 +701,7 @@ class MainWindow(QMainWindow):
         return out
 
     def _on_settings_saved(self) -> None:
+        self.domains_page.invalidate_profiles_cache()
         self.sync_engine.refresh_adapters()
         self.refresh_all()
 

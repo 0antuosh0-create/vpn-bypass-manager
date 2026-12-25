@@ -256,8 +256,8 @@ class DomainsPage(QWidget):
         ib_lay = QVBoxLayout(info_box)
         ib_lay.setContentsMargins(14, 9, 14, 9)
         ib_lbl = make_rtl_label(
-            "سیاست‌های فعال این بخش مقدم بر «استثنای مستقیم» هستند و ترافیک انتخابی را به سرور دوم (Remarks) در v2rayN / PattN می‌فرستند. "
-            "فقط نام سرور ارجاع می‌شود و هیچ رمز یا نشانی سروری ذخیره نمی‌شود. (Arman VPN چندخروجی ندارد.)",
+            "برنامه یا سایت‌های خاص را از یک سرور دیگر عبور دهید، در حالی که بقیه اینترنت روی سرور اصلی می‌ماند. "
+            "فقط نام سرور (Remarks) ارجاع می‌شود و سیاست‌های فعال مقدم بر «استثنای مستقیم» هستند.",
             "InfoText",
             word_wrap=True,
         )
@@ -320,7 +320,7 @@ class DomainsPage(QWidget):
 
         self.policy_empty = EmptyState(
             "هنوز سیاست چندخروجی تعریف نشده است",
-            "با زدن «افزودن سیاست» می‌توانید دامنه یا برنامه خاصی را به یک سرور جداگانه در v2rayN یا PattN هدایت کنید.",
+            "برنامه یا سایت‌های خاص را از یک سرور دیگر عبور دهید، در حالی که بقیه اینترنت روی سرور اصلی می‌ماند.",
         )
         self.policy_empty.hide()
         p_lay.addWidget(self.policy_empty)
@@ -641,6 +641,9 @@ class DomainsPage(QWidget):
         self._profiles_provider = provider
         self._profiles_cache = None
 
+    def invalidate_profiles_cache(self) -> None:
+        self._profiles_cache = None
+
     def show_segment(self, idx: int) -> None:
         btn = self.seg_group.button(idx)
         if btn is not None:
@@ -682,6 +685,8 @@ class DomainsPage(QWidget):
         """Return (label, badge_kind, tooltip)."""
         if not pol.enabled:
             return ("غیرفعال", "neutral", "این سیاست غیرفعال است و اعمال نمی‌شود.")
+        if not profiles_by_client or not any(profiles_by_client.values()):
+            return ("بررسی‌نشده", "neutral", "فهرست سرورها از v2rayN/PattN هنوز خوانده نشده است.")
         clients = ("v2rayn", "pattn") if pol.target_client == "both" else (pol.target_client,)
         issues: list[str] = []
         ok_any = False
@@ -689,8 +694,6 @@ class DomainsPage(QWidget):
         has_dup_v2 = False
         for cid in clients:
             profs = profiles_by_client.get(cid, [])
-            if not profs and not profiles_by_client:
-                continue
             matches = [p for p in profs if p.remarks == pol.outbound_remark]
             dup_cnt = max(len(matches), max((m.duplicate_count for m in matches), default=1))
             cname = "v2rayN" if cid == "v2rayn" else "PattN"
@@ -820,7 +823,8 @@ class DomainsPage(QWidget):
         enabled = len(self.registry.enabled_policies())
         footer = f"مجموع: {fa_num(total)} سیاست   |   فعال: {fa_num(enabled)}"
         if overlap_total:
-            footer += f"   |   هم‌پوشانی با مستقیم: {fa_num(overlap_total)} (اولویت با سیاست چندخروجی)"
+            footer += f"   |   هم‌پوشانی با مستقیم: {fa_num(overlap_total)} (اولویت با سیاست)"
+        footer += "   •   فقط v2rayN و PattN"
         self.policy_footer_lbl.setText(footer)
 
     def _on_policy_double_clicked(self, row: int, column: int) -> None:

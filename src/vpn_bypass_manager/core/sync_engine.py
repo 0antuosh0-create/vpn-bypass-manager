@@ -11,7 +11,7 @@ from vpn_bypass_manager.adapters.arman_vpn import ArmanVpnAdapter
 from vpn_bypass_manager.adapters.base import VpnClientAdapter, snapshot_running_processes
 from vpn_bypass_manager.adapters.catalog import get_readonly_adapters
 from vpn_bypass_manager.adapters.pattn import PattNAdapter
-from vpn_bypass_manager.adapters.v2rayn import V2RayNAdapter
+from vpn_bypass_manager.adapters.v2rayn import V2RayNAdapter, _policy_rule_id
 from vpn_bypass_manager.core.backup_manager import BackupManager
 from vpn_bypass_manager.core.download_routing import compute_effective_rules
 from vpn_bypass_manager.core.models import (
@@ -140,7 +140,7 @@ class SyncEngine:
                         profiles = adapter.list_available_profiles()
                         expected_pol_ids = set(adapter.resolvable_policy_ids(client_policies, profiles))
                         for pol in client_policies:
-                            if pol.match_type == "domain" and f"940000000000001{pol.id}" in expected_pol_ids:
+                            if pol.match_type == "domain" and _policy_rule_id(pol.id) in expected_pol_ids:
                                 claimed_domains.update(t.strip().lower() for t in pol.targets)
                 expected_direct_for_client = {
                     d for d in effective_domain_set
@@ -484,7 +484,7 @@ class SyncEngine:
                         expected_pol_ids = set(adapter.resolvable_policy_ids(client_policies, profs))
                         claimed_doms: set[str] = set()
                         for pol in client_policies:
-                            if pol.match_type == "domain" and f"940000000000001{pol.id}" in expected_pol_ids:
+                            if pol.match_type == "domain" and _policy_rule_id(pol.id) in expected_pol_ids:
                                 claimed_doms.update(t.strip().lower() for t in pol.targets)
                         expected_dom_set = {
                             d for d in expected_dom_set

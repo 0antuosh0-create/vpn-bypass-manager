@@ -401,18 +401,18 @@ class V2RayNAdapter(VpnClientAdapter):
                 return True
         return False
 
-    def list_available_profiles(self) -> list[ProfileSummary]:
+    def list_available_profiles(self, timeout_s: float = 1.5) -> list[ProfileSummary]:
         """Read secret-free ProfileItem metadata (IndexId, Remarks, ConfigType, Subid) read-only."""
         if not self.db_path or not self.db_path.exists():
             return []
         conn: sqlite3.Connection | None = None
         try:
             uri = f"{self.db_path.resolve().as_uri()}?mode=ro"
-            conn = sqlite3.connect(uri, uri=True, timeout=5.0)
+            conn = sqlite3.connect(uri, uri=True, timeout=timeout_s)
             rows = conn.execute(
                 "SELECT IndexId, Remarks, ConfigType, Subid FROM ProfileItem"
             ).fetchall()
-        except sqlite3.Error as exc:
+        except (sqlite3.Error, OSError, ValueError) as exc:
             logger.warning("Failed reading ProfileItem metadata from %s: %s", self.display_name, exc)
             return []
         finally:
@@ -830,11 +830,6 @@ class V2RayNAdapter(VpnClientAdapter):
             for o in (updated.get("outbounds") or [])
             if isinstance(o, dict) and o.get("tag")
         }
-        known_policy_tags = {
-            str(pr.get("OutboundTag") or "")
-            for pr in (policy_rules or [])
-            if pr.get("OutboundTag")
-        }
 
         # Update routing rules cleanly without deleting combined ip/port/process rules
         if not isinstance(updated.get("routing"), dict):
@@ -850,10 +845,6 @@ class V2RayNAdapter(VpnClientAdapter):
             r_tag = str(r_copy.get("ruleTag") or "")
             if r_tag.startswith(MANAGED_POLICY_ID_PREFIX):
                 continue
-            if r_copy.get("outboundTag") in known_policy_tags and not r_copy.get("inboundTag"):
-                # Clean stale duplicate if exact tag matches one of our active policies
-                if r_copy.get("ruleTag") == MANAGED_POLICY_REMARK_PREFIX:
-                    continue
             if r_copy.get("outboundTag") == "direct" and not r_copy.get("inboundTag"):
                 # Clean managed domains
                 if isinstance(r_copy.get("domain"), list):

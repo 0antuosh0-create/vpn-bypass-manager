@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QCheckBox,
     QComboBox,
     QDialog,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -286,7 +288,7 @@ class RestartConfirmDialog(QDialog):
 
 
 class PolicyDialog(QDialog):
-    """Add or edit a Multi-Outbound RoutingPolicy targeting a saved v2rayN/PattN profile by Remarks."""
+    """Simple 1-2-3 dialog to route specific websites or apps through a saved v2rayN/PattN server."""
 
     def __init__(
         self,
@@ -299,35 +301,106 @@ class PolicyDialog(QDialog):
         self.registry = registry
         self.profiles_by_client = profiles_by_client
         self._policy = policy
+        self._user_edited_name = bool(policy and policy.name.strip())
         self.setWindowTitle("ویرایش سیاست چندخروجی" if policy else "افزودن سیاست چندخروجی")
         self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        self.setMinimumWidth(520)
+        self.setMinimumWidth(500)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 16, 18, 16)
-        layout.setSpacing(10)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(12)
 
-        lbl_name = make_rtl_label("نام سیاست", "SecondaryText")
-        self.name_edit = QLineEdit(policy.name if policy else "")
-        self.name_edit.setPlaceholderText("مثلاً مسیر بازی یا سرویس هوش مصنوعی")
-        layout.addWidget(lbl_name)
-        layout.addWidget(self.name_edit)
-
-        row_meta = QHBoxLayout()
-        row_meta.setSpacing(10)
-        type_col = QVBoxLayout()
-        type_col.setSpacing(4)
-        type_col.addWidget(make_rtl_label("نوع تطبیق", "SecondaryText"))
-        self.type_combo = QComboBox()
-        self.type_combo.addItem("دامنه (شامل زیردامنه‌ها)", "domain")
-        self.type_combo.addItem("برنامه / فرآیند (TCP و UDP)", "process")
+        # Step 1: What to route (inline segmented toggle)
+        step1_col = QVBoxLayout()
+        step1_col.setSpacing(5)
+        step1_col.addWidget(make_rtl_label("۱. چه چیزی را از سرور دیگر عبور می‌دهید؟", "SecondaryText"))
+        seg_row = QHBoxLayout()
+        seg_bar = QFrame()
+        seg_bar.setObjectName("SegmentedBar")
+        seg_lay = QHBoxLayout(seg_bar)
+        seg_lay.setContentsMargins(3, 3, 3, 3)
+        seg_lay.setSpacing(3)
+        self.type_group = QButtonGroup(self)
+        self.type_group.setExclusive(True)
+        self.btn_type_domain = QPushButton("وب‌سایت / دامنه")
+        self.btn_type_domain.setObjectName("SegBtn")
+        self.btn_type_domain.setCheckable(True)
+        self.btn_type_process = QPushButton("برنامه / فایل exe")
+        self.btn_type_process.setObjectName("SegBtn")
+        self.btn_type_process.setCheckable(True)
+        self.type_group.addButton(self.btn_type_domain, 0)
+        self.type_group.addButton(self.btn_type_process, 1)
         if policy and policy.match_type == "process":
-            self.type_combo.setCurrentIndex(1)
-        type_col.addWidget(self.type_combo)
+            self.btn_type_process.setChecked(True)
+        else:
+            self.btn_type_domain.setChecked(True)
+        seg_lay.addWidget(self.btn_type_domain)
+        seg_lay.addWidget(self.btn_type_process)
+        seg_row.addWidget(seg_bar)
+        seg_row.addStretch()
+        step1_col.addLayout(seg_row)
+        layout.addLayout(step1_col)
+
+        # Step 2: Targets + optional .exe browse button
+        step2_col = QVBoxLayout()
+        step2_col.setSpacing(5)
+        t_hdr = QHBoxLayout()
+        self.targets_lbl = make_rtl_label("۲. کدام سایت‌ها؟", "SecondaryText")
+        t_hdr.addWidget(self.targets_lbl, 1)
+        self.btn_browse_exe = QPushButton("انتخاب فایل .exe…")
+        self.btn_browse_exe.setProperty("compact", True)
+        self.btn_browse_exe.clicked.connect(self._on_browse_exe)
+        self.btn_browse_exe.hide()
+        t_hdr.addWidget(self.btn_browse_exe)
+        step2_col.addLayout(t_hdr)
+
+        self.targets_edit = QPlainTextEdit()
+        self.targets_edit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.targets_edit.setFixedHeight(78)
+        if policy:
+            self.targets_edit.setPlainText("\n".join(policy.targets))
+        step2_col.addWidget(self.targets_edit)
+        layout.addLayout(step2_col)
+
+        # Step 3: Target server picker (searchable, secret-free Remarks)
+        step3_col = QVBoxLayout()
+        step3_col.setSpacing(5)
+        step3_col.addWidget(make_rtl_label("۳. از کدام سرور عبور کند؟ (فقط نام سرور / Remarks)", "SecondaryText"))
+        self.profile_search = QLineEdit()
+        self.profile_search.setPlaceholderText("جست‌وجو در سرورها…")
+        self.profile_search.setClearButtonEnabled(True)
+        step3_col.addWidget(self.profile_search)
+
+        self.profile_combo = QComboBox()
+        self.profile_combo.setEditable(True)
+        self.profile_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.profile_combo.lineEdit().setPlaceholderText("نام دقیق سرور (Remarks)")
+        if policy:
+            self.profile_combo.setEditText(policy.outbound_remark)
+        step3_col.addWidget(self.profile_combo)
+
+        self.empty_profiles_lbl = make_rtl_label(
+            "فهرست سروری از v2rayN/PattN خوانده نشد؛ نام Remarks را دستی وارد کنید یا بعداً بروزرسانی بزنید.",
+            "Muted",
+            word_wrap=True,
+        )
+        self.empty_profiles_lbl.hide()
+        step3_col.addWidget(self.empty_profiles_lbl)
+        layout.addLayout(step3_col)
+
+        # Optional Name + Target Client row (auto-fills sensible name if left blank)
+        meta_row = QHBoxLayout()
+        meta_row.setSpacing(10)
+        name_col = QVBoxLayout()
+        name_col.setSpacing(4)
+        name_col.addWidget(make_rtl_label("نام دلخواه (اختیاری)", "Muted"))
+        self.name_edit = QLineEdit(policy.name if policy else "")
+        self.name_edit.setPlaceholderText("اگر خالی بماند، خودکار نام‌گذاری می‌شود")
+        name_col.addWidget(self.name_edit)
 
         client_col = QVBoxLayout()
         client_col.setSpacing(4)
-        client_col.addWidget(make_rtl_label("کلاینت هدف", "SecondaryText"))
+        client_col.addWidget(make_rtl_label("کلاینت هدف", "Muted"))
         self.client_combo = QComboBox()
         self.client_combo.addItem("هر دو (v2rayN و PattN)", "both")
         self.client_combo.addItem("فقط v2rayN", "v2rayn")
@@ -338,34 +411,11 @@ class PolicyDialog(QDialog):
                 self.client_combo.setCurrentIndex(idx)
         client_col.addWidget(self.client_combo)
 
-        row_meta.addLayout(type_col, 1)
-        row_meta.addLayout(client_col, 1)
-        layout.addLayout(row_meta)
+        meta_row.addLayout(name_col, 3)
+        meta_row.addLayout(client_col, 2)
+        layout.addLayout(meta_row)
 
-        self.targets_lbl = make_rtl_label("مقاصد (هر مورد در یک خط یا با ویرگول)", "SecondaryText")
-        self.targets_edit = QPlainTextEdit()
-        self.targets_edit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
-        self.targets_edit.setFixedHeight(86)
-        if policy:
-            self.targets_edit.setPlainText("\n".join(policy.targets))
-        layout.addWidget(self.targets_lbl)
-        layout.addWidget(self.targets_edit)
-
-        lbl_srv = make_rtl_label("سرور خروجی (فقط نام Remarks — بدون ذخیره رمز یا آدرس)", "SecondaryText")
-        layout.addWidget(lbl_srv)
-
-        self.profile_search = QLineEdit()
-        self.profile_search.setPlaceholderText("فیلتر در نام سرورهای موجود…")
-        self.profile_search.setClearButtonEnabled(True)
-        layout.addWidget(self.profile_search)
-
-        self.profile_combo = QComboBox()
-        self.profile_combo.setEditable(True)
-        self.profile_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        if policy:
-            self.profile_combo.setEditText(policy.outbound_remark)
-        layout.addWidget(self.profile_combo)
-
+        # Calm inline feedback banners
         self.status_banner = QFrame()
         self.status_banner.setObjectName("InfoBanner")
         sb_lay = QVBoxLayout(self.status_banner)
@@ -392,14 +442,9 @@ class PolicyDialog(QDialog):
         self.enabled_check.setChecked(policy.enabled if policy else True)
         layout.addWidget(self.enabled_check)
 
-        arman_note = make_rtl_label(
-            "توجه: Arman VPN فقط از مسیر مستقیم/VPN پشتیبانی می‌کند و در مسیریابی چندخروجی شرکت ندارد.",
-            "Muted",
-            word_wrap=True,
-        )
-        layout.addWidget(arman_note)
-
         btn_row = QHBoxLayout()
+        arman_note = make_rtl_label("Arman VPN چندخروجی ندارد.", "Muted")
+        btn_row.addWidget(arman_note)
         btn_row.addStretch()
         cancel_btn = QPushButton("انصراف")
         cancel_btn.clicked.connect(self.reject)
@@ -410,11 +455,12 @@ class PolicyDialog(QDialog):
         btn_row.addWidget(self.save_btn)
         layout.addLayout(btn_row)
 
-        self.type_combo.currentIndexChanged.connect(self._on_type_changed)
+        self.type_group.idClicked.connect(lambda _i: self._on_type_changed())
         self.client_combo.currentIndexChanged.connect(self._refresh_profile_items)
         self.profile_search.textChanged.connect(self._refresh_profile_items)
         self.profile_combo.currentTextChanged.connect(self._update_hints)
         self.targets_edit.textChanged.connect(self._update_hints)
+        self.name_edit.textEdited.connect(lambda _t: setattr(self, "_user_edited_name", True))
 
         self._on_type_changed()
         self._refresh_profile_items()
@@ -422,14 +468,34 @@ class PolicyDialog(QDialog):
             self._select_remark_or_keep(policy.outbound_remark)
         self._update_hints()
 
+    def match_type(self) -> str:
+        return "process" if self.type_group.checkedId() == 1 else "domain"
+
+    def _on_browse_exe(self) -> None:
+        path_str, _ = QFileDialog.getOpenFileName(
+            self,
+            "انتخاب فایل اجرایی برنامه",
+            "",
+            "برنامه‌های ویندوز (*.exe);;همه فایل‌ها (*.*)",
+        )
+        if not path_str:
+            return
+        norm = path_str.replace("\\", "/")
+        existing = self._parse_targets_raw()
+        if norm.lower() not in {x.lower() for x in existing}:
+            existing.append(norm)
+            self.targets_edit.setPlainText("\n".join(existing))
+
     def _on_type_changed(self) -> None:
-        mtype = str(self.type_combo.currentData() or "domain")
+        mtype = self.match_type()
         if mtype == "domain":
-            self.targets_lbl.setText("دامنه‌ها (هر مورد در یک خط یا با ویرگول)")
-            self.targets_edit.setPlaceholderText("chatgpt.com\nclaude.ai")
+            self.targets_lbl.setText("۲. کدام وب‌سایت‌ها؟ (هر مورد در یک خط)")
+            self.targets_edit.setPlaceholderText("spotify.com\nopenai.com")
+            self.btn_browse_exe.hide()
         else:
-            self.targets_lbl.setText("برنامه‌ها یا مسیر فایل exe (در حالت TUN — TCP/UDP)")
-            self.targets_edit.setPlaceholderText("game.exe\nC:/Games/App/client.exe")
+            self.targets_lbl.setText("۲. کدام برنامه‌ها؟ (فقط در حالت TUN — TCP و UDP)")
+            self.targets_edit.setPlaceholderText("REPO.exe\nC:/Games/App/client.exe")
+            self.btn_browse_exe.show()
         self._update_hints()
 
     def _scoped_profiles(self) -> list[ProfileSummary]:
@@ -448,10 +514,8 @@ class PolicyDialog(QDialog):
                         client_id=cid,
                         duplicate_count=p.duplicate_count,
                     )
-                else:
-                    # Preserve worst duplicate count across clients
-                    if p.duplicate_count > prev.duplicate_count:
-                        prev.duplicate_count = p.duplicate_count
+                elif p.duplicate_count > prev.duplicate_count:
+                    prev.duplicate_count = p.duplicate_count
         return sorted(merged.values(), key=lambda x: x.remarks.lower())
 
     def _current_raw_remark(self) -> str:
@@ -473,6 +537,7 @@ class PolicyDialog(QDialog):
         prev_remark = self._current_raw_remark()
         query = self.profile_search.text().strip().lower()
         profs = self._scoped_profiles()
+        self.empty_profiles_lbl.setVisible(not profs and not query)
         self.profile_combo.blockSignals(True)
         self.profile_combo.clear()
         for p in profs:
@@ -488,8 +553,33 @@ class PolicyDialog(QDialog):
         self._update_hints()
 
     def _parse_targets_raw(self) -> list[str]:
-        raw = self.targets_edit.toPlainText().replace("،", ",").replace(";", ",").replace("\n", ",")
-        return [x.strip() for x in raw.split(",") if x.strip()]
+        """Parse targets cleanly without breaking Windows file paths that contain commas."""
+        text = self.targets_edit.toPlainText()
+        if self.match_type() == "domain":
+            raw = text.replace("،", ",").replace(";", ",").replace("\n", ",")
+            return [x.strip() for x in raw.split(",") if x.strip()]
+        out: list[str] = []
+        for line in text.replace(";", "\n").splitlines():
+            tok = line.strip()
+            if not tok:
+                continue
+            # Never split drive paths (e.g., E:\MovedFromC\god, please\app.exe) on commas
+            if ":/" in tok or ":\\" in tok:
+                out.append(tok)
+            else:
+                for part in tok.replace("،", ",").split(","):
+                    p = part.strip()
+                    if p:
+                        out.append(p)
+        return out
+
+    def _suggest_name(self, targets: list[str], remark: str) -> str:
+        if targets:
+            first = targets[0].replace("\\", "/")
+            if "/" in first:
+                return first.rsplit("/", 1)[-1]
+            return first
+        return remark
 
     def _duplicate_state(self, remark: str) -> tuple[bool, bool, str]:
         """Return (is_dup_pattn, is_dup_v2rayn, detail_fa)."""
@@ -505,14 +595,12 @@ class PolicyDialog(QDialog):
                 if cid == "pattn":
                     dup_pattn = True
                     msgs.append(
-                        f"نام «{remark}» در PattN {fa_num(dup_cnt)} بار تکرار شده است؛ "
-                        "PattN نام‌های تکراری را رد می‌کند. لطفاً سرور دیگری با نام یکتا انتخاب کنید."
+                        f"نام «{remark}» در PattN {fa_num(dup_cnt)} بار تکراری است؛ سرور دیگری انتخاب کنید."
                     )
                 else:
                     dup_v2 = True
                     msgs.append(
-                        f"هشدار: نام «{remark}» در v2rayN {fa_num(dup_cnt)} بار تکرار شده است "
-                        "(v2rayN ممکن است اولین سرور هم‌نام را انتخاب کند)."
+                        f"نام «{remark}» در v2rayN {fa_num(dup_cnt)} بار تکراری است (اولین هم‌نام انتخاب می‌شود)."
                     )
         return dup_pattn, dup_v2, " ".join(msgs)
 
@@ -522,7 +610,6 @@ class PolicyDialog(QDialog):
         clients = ("v2rayn", "pattn") if tclient == "both" else (tclient,)
         dup_pattn, dup_v2, dup_msg = self._duplicate_state(remark) if remark else (False, False, "")
 
-        # Profile existence / duplicate notice
         if remark and (dup_pattn or dup_v2):
             self.status_banner.setObjectName("ErrorBanner" if dup_pattn else "WarningBanner")
             self.status_lbl.setObjectName("ErrorText" if dup_pattn else "WarningText")
@@ -546,7 +633,7 @@ class PolicyDialog(QDialog):
                 self.status_lbl.style().unpolish(self.status_lbl)
                 self.status_lbl.style().polish(self.status_lbl)
                 self.status_lbl.setText(
-                    f"سرور «{remark}» در {', '.join(missing_in)} یافت نشد؛ تا زمان وجود آن، قانون برای آن کلاینت رد می‌شود."
+                    f"در {', '.join(missing_in)} یافت نشد؛ تا زمان اضافه شدن سرور رد می‌شود."
                 )
                 self.status_banner.show()
             else:
@@ -556,9 +643,14 @@ class PolicyDialog(QDialog):
 
         self.save_btn.setEnabled(not dup_pattn)
 
-        # Calm inline overlap hint with Direct bypass rules
-        mtype = str(self.type_combo.currentData() or "domain")
+        mtype = self.match_type()
         raw_targets = self._parse_targets_raw()
+        if not self._user_edited_name:
+            suggested = self._suggest_name(raw_targets, remark)
+            self.name_edit.setPlaceholderText(
+                f"پیش‌فرض: {suggested}" if suggested else "اگر خالی بماند، خودکار نام‌گذاری می‌شود"
+            )
+
         if raw_targets:
             probe = RoutingPolicy(
                 name="probe",
@@ -571,8 +663,7 @@ class PolicyDialog(QDialog):
             if overlaps:
                 preview = "، ".join(overlaps[:4]) + (" …" if len(overlaps) > 4 else "")
                 self.overlap_lbl.setText(
-                    f"هم‌پوشانی با استثنای مستقیم ({preview}): "
-                    "اولویت با سیاست چندخروجی است و این موارد به‌جای مسیر مستقیم از سرور انتخابی عبور می‌کنند."
+                    f"هم‌پوشانی با استثنای مستقیم ({preview}) — اولویت با این سیاست است و از سرور انتخابی عبور می‌کند."
                 )
                 self.overlap_banner.show()
             else:
@@ -583,6 +674,19 @@ class PolicyDialog(QDialog):
     def _on_accept(self) -> None:
         self.error_lbl.hide()
         remark = self._current_raw_remark()
+        raw_targets = self._parse_targets_raw()
+        if not raw_targets:
+            self.error_lbl.setText("حداقل یک دامنه یا نام برنامه وارد کنید.")
+            self.error_lbl.show()
+            return
+        mtype = self.match_type()
+        if mtype == "domain":
+            for tok in raw_targets:
+                val = normalize_and_validate_domain(tok)
+                if not val.valid:
+                    self.error_lbl.setText(f"دامنه نامعتبر ({tok}): {val.error}")
+                    self.error_lbl.show()
+                    return
         if not remark:
             self.error_lbl.setText("لطفاً یک سرور خروجی (Remarks) انتخاب کنید.")
             self.error_lbl.show()
@@ -592,27 +696,17 @@ class PolicyDialog(QDialog):
             self.error_lbl.setText(dup_msg)
             self.error_lbl.show()
             return
-        raw_targets = self._parse_targets_raw()
-        if not raw_targets:
-            self.error_lbl.setText("حداقل یک دامنه یا نام برنامه معتبر وارد کنید.")
-            self.error_lbl.show()
-            return
-        mtype = str(self.type_combo.currentData() or "domain")
-        if mtype == "domain":
-            for tok in raw_targets:
-                val = normalize_and_validate_domain(tok)
-                if not val.valid:
-                    self.error_lbl.setText(f"دامنه نامعتبر ({tok}): {val.error}")
-                    self.error_lbl.show()
-                    return
         self.accept()
 
     def values(self) -> tuple[str, str, list[str], str, str, bool]:
+        targets = self._parse_targets_raw()
+        remark = self._current_raw_remark()
+        name = self.name_edit.text().strip() or self._suggest_name(targets, remark)
         return (
-            self.name_edit.text().strip(),
-            str(self.type_combo.currentData() or "domain"),
-            self._parse_targets_raw(),
-            self._current_raw_remark(),
+            name,
+            self.match_type(),
+            targets,
+            remark,
             str(self.client_combo.currentData() or "both"),
             self.enabled_check.isChecked(),
         )

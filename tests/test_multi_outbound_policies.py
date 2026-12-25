@@ -510,3 +510,120 @@ def test_policy_dialog_blocks_pattn_duplicate_and_warns_overlap(tmp_path: Path) 
     assert dlg.save_btn.isEnabled()
     assert not dlg.overlap_banner.isHidden()
     dlg.close()
+
+
+def test_policy_lifecycle_disable_switch_type_rename_delete_restores_direct(tmp_path: Path) -> None:
+    v2_dir = _make_fake_fork_install(
+        tmp_path / "v2",
+        [("1", "🇩🇪 Germany ⚡", 5, "sub1", "s1")],
+        outbounds=[
+            {"tag": "proxy", "protocol": "vless"},
+            {"tag": "direct", "protocol": "freedom"},
+            {"tag": "block", "protocol": "blackhole"},
+            {"tag": "dns", "protocol": "dns"},
+            {"tag": "🇩🇪 Germany ⚡", "protocol": "vless"},
+        ],
+    )
+    adapter = V2RayNAdapter(v2rayn_dir=v2_dir)
+    adapter._is_running_info = lambda process_snapshot=None: (False, False, False)  # type: ignore[method-assign]
+
+    reg = DomainRegistry(tmp_path / "data")
+    reg.add_rule("openai.com", include_subdomains=True)
+    reg.add_rule("sbu.ac.ir", include_subdomains=True)
+    pol = reg.add_policy("AI", "domain", ["openai.com"], "🇩🇪 Germany ⚡")
+
+    bm = BackupManager(tmp_path / "data" / "backups")
+    engine = SyncEngine(reg, bm, adapters=[adapter])
+
+    # 1. Enabled domain policy claims openai.com out of Direct & direct-dns-vbm
+    _bak, res = engine.sync_all("enable")
+    assert res[0].success and res[0].verified is True
+    db_rules = _read_routing_rules(adapter.db_path)
+    direct_r = next(r for r in db_rules if r.get("Id") == MANAGED_RULE_ID)
+    assert "domain:openai.com" not in direct_r["Domain"]
+    bin_cfg = json.loads(adapter.bin_config_path.read_text(encoding="utf-8"))
+    dns_doms = next(s["domains"] for s in bin_cfg["dns"]["servers"] if s.get("tag") == MANAGED_DNS_TAG)
+    assert "domain:openai.com" not in dns_doms
+
+    # 2. Disable policy -> openai.com cleanly restored to Direct & direct-dns-vbm, zero drift
+    reg.toggle_policy(pol.id, enabled=False)
+    _bak, res = engine.sync_all("disable")
+    assert res[0].success and res[0].verified is True
+    db_rules = _read_routing_rules(adapter.db_path)
+    direct_r = next(r for r in db_rules if r.get("Id") == MANAGED_RULE_ID)
+    assert "domain:openai.com" in direct_r["Domain"]
+    bin_cfg = json.loads(adapter.bin_config_path.read_text(encoding="utf-8"))
+    dns_doms = next(s["domains"] for s in bin_cfg["dns"]["servers"] if s.get("tag") == MANAGED_DNS_TAG)
+    assert "domain:openai.com" in dns_doms
+    _statuses, drifts = engine.get_all_statuses_and_drift()
+    assert drifts == []
+
+    # 3. Switch domain -> process (comma/Unicode path) & rename
+    comma_path = r"E:\MovedFromC\god, please\REPO.exe"
+    reg.update_policy(
+        pol.id,
+        name="بازی REPO",
+        match_type="process",
+        targets=[comma_path],
+        outbound_remark="🇩🇪 Germany ⚡",
+        enabled=True,
+    )
+    _bak, res = engine.sync_all("switch to process")
+    assert res[0].success and res[0].verified is True
+    db_rules = _read_routing_rules(adapter.db_path)
+    proc_r = next(r for r in db_rules if r.get("OutboundTag") == "🇩🇪 Germany ⚡")
+    assert proc_r["Process"] == ["E:/MovedFromC/god, please/REPO.exe"]
+    assert "بازی REPO" in proc_r["Remarks"]
+    direct_r = next(r for r in db_rules if r.get("Id") == MANAGED_RULE_ID)
+    assert "domain:openai.com" in direct_r["Domain"]
+
+    # 4. Delete policy -> removed completely, zero drift
+    reg.remove_policy(pol.id)
+    _bak, res = engine.sync_all("delete")
+    assert res[0].success and res[0].verified is True
+    assert adapter.read_managed_policy_ids() == []
+    _statuses, drifts = engine.get_all_statuses_and_drift()
+    assert drifts == []
+
+
+def test_subdomain_overlap_and_policy_dialog_ux_edge_cases(tmp_path: Path) -> None:
+    from vpn_bypass_manager.ui.pages.domains_page import DomainsPage
+
+    app = QApplication.instance() or QApplication([])
+    reg = DomainRegistry(tmp_path / "data")
+    reg.add_rule("sbu.ac.ir", include_subdomains=True)
+    pol_sub = RoutingPolicy("Sub", "domain", ["ems.sbu.ac.ir"], "Srv")
+    assert reg.find_policy_direct_overlaps(pol_sub) == ["ems.sbu.ac.ir"]
+
+    # 0 profiles -> calm empty note, no crash; DomainsPage shows بررسی‌نشده (not false missing)
+    dlg_empty = PolicyDialog(reg, {"v2rayn": [], "pattn": []})
+    assert not dlg_empty.empty_profiles_lbl.isHidden()
+    dlg_empty.btn_type_process.setChecked(True)
+    dlg_empty._on_type_changed()
+    dlg_empty.targets_edit.setPlainText(r"E:\MovedFromC\god, please\REPO.exe")
+    dlg_empty.profile_combo.setEditText("Manual-Server")
+    app.processEvents()
+    name, mtype, targets, remark, _client, _en = dlg_empty.values()
+    assert name == "REPO.exe"  # auto-filled from path basename
+    assert mtype == "process"
+    assert targets == [r"E:\MovedFromC\god, please\REPO.exe"]  # comma preserved!
+    assert remark == "Manual-Server"
+    dlg_empty.close()
+
+    # 185 profiles -> searchable & responsive
+    many = [ProfileSummary(str(i), f"Server-{i:03d}", 5, "s1", "v2rayn", duplicate_count=1) for i in range(185)]
+    dlg_many = PolicyDialog(reg, {"v2rayn": many, "pattn": []})
+    assert dlg_many.empty_profiles_lbl.isHidden()
+    dlg_many.profile_search.setText("184")
+    app.processEvents()
+    assert dlg_many.profile_combo.count() == 1
+    assert dlg_many.profile_combo.itemData(0) == "Server-184"
+    dlg_many.close()
+
+    # DomainsPage badge stays neutral when profiles map is empty (locked/missing DB)
+    page = DomainsPage(reg)
+    txt, kind, _tip = page._policy_status_badge(pol_sub, {"v2rayn": [], "pattn": []})
+    assert txt == "بررسی‌نشده"
+    assert kind == "neutral"
+    page.close()
+

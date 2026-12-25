@@ -460,17 +460,42 @@ class DomainRegistry:
             raise KeyError("سیاست مسیریابی موردنظر پیدا نشد.")
 
     def find_policy_direct_overlaps(self, policy: RoutingPolicy) -> list[str]:
-        """Return targets in *policy* that also exist in enabled Direct domain or download-app rules.
+        """Return targets in *policy* that also overlap enabled Direct domain or download-app rules.
 
         Precedence contract: an enabled RoutingPolicy wins over Direct bypass rules so
         traffic explicitly pinned to a secondary server never silently leaks Direct.
+        Handles exact domain matches as well as parent/subdomain coverage.
         """
         with self._lock:
             if policy.match_type == "domain":
-                direct_domains = {r.domain.lower() for r in self.rules if r.enabled}
+                direct_rules: list[tuple[str, bool]] = [
+                    (r.domain.lower(), bool(r.include_subdomains))
+                    for r in self.rules
+                    if r.enabled
+                ]
                 if self.download_routing.mode == "direct":
-                    direct_domains |= {d.domain.lower() for d in self.download_routing.download_domains if d.enabled}
-                return [t for t in policy.targets if t.lower() in direct_domains]
+                    direct_rules.extend(
+                        (d.domain.lower(), bool(d.include_subdomains))
+                        for d in self.download_routing.download_domains
+                        if d.enabled
+                    )
+                overlaps: list[str] = []
+                for t in policy.targets:
+                    t_low = t.lower()
+                    hit = False
+                    for d_low, inc_sub in direct_rules:
+                        if t_low == d_low:
+                            hit = True
+                            break
+                        if inc_sub and t_low.endswith(f".{d_low}"):
+                            hit = True
+                            break
+                        if d_low.endswith(f".{t_low}"):
+                            hit = True
+                            break
+                    if hit and t not in overlaps:
+                        overlaps.append(t)
+                return overlaps
             direct_apps = (
                 {a.exe_name.lower() for a in self.download_routing.apps if a.enabled}
                 if self.download_routing.mode == "direct"
