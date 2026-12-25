@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMenu,
     QMessageBox,
     QPushButton,
     QStackedWidget,
@@ -35,6 +36,7 @@ from vpn_bypass_manager.core.models import (
     VerificationStage,
 )
 from vpn_bypass_manager.core.registry import DomainRegistry
+from vpn_bypass_manager.core.route_tester import QUICK_PRESETS, explain_route
 from vpn_bypass_manager.core.validator import normalize_and_validate_domain
 from vpn_bypass_manager.ui import fa_num, stage_label_fa
 from vpn_bypass_manager.ui.widgets.components import (
@@ -82,6 +84,8 @@ class DomainsPage(QWidget):
         hdr = PageHeader(
             "قوانین دامنه",
             "مدیریت استثناهای مستقیم (بدون VPN) و سیاست‌های مسیریابی چندخروجی (v2rayN / PattN).",
+            help_body="اینجا می‌تونی به بعضی سایت‌ها یا بازی‌ها بلیط VIP بدی که از یه سرور دیگه رد بشن، در حالی که بقیه اینترنتت سر جاش می‌مونه.",
+            help_tip="اولویت همیشه با «مسیریابی چندخروجی» هست؛ با دکمه «تست مسیر» می‌تونی قبل از اعمال مطمئن شی هر سایت یا برنامه دقیقاً از کجا رد میشه.",
         )
         self.btn_verify_all = QPushButton("بررسی مسیر همه")
         self.btn_verify_all.setToolTip("اجرای بررسی سه‌مرحله‌ای روی همه دامنه‌های فعال")
@@ -94,9 +98,10 @@ class DomainsPage(QWidget):
         hdr.add_action(self.btn_sync_all)
         root.addWidget(hdr)
 
-        # Minimalist Segmented Switcher (keeps sidebar cleanly at 7 items)
+        # Minimalist Segmented Switcher + quiet Presets & Route Tester triggers (sidebar stays at 7 items)
         seg_row = QHBoxLayout()
         seg_row.setContentsMargins(0, 0, 0, 0)
+        seg_row.setSpacing(8)
         seg_bar = QFrame()
         seg_bar.setObjectName("SegmentedBar")
         seg_lay = QHBoxLayout(seg_bar)
@@ -118,7 +123,47 @@ class DomainsPage(QWidget):
         seg_lay.addWidget(self.btn_seg_policies)
         seg_row.addWidget(seg_bar)
         seg_row.addStretch()
+
+        self.btn_presets = QPushButton("پک‌های آماده")
+        self.btn_presets.setObjectName("FilterChip")
+        self.btn_presets.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_presets.setToolTip("افزودن سریع مجموعه‌های پرکاربرد (هوش مصنوعی، بانکی و ایرانی، گیمینگ)")
+        preset_menu = QMenu(self.btn_presets)
+        for pkey, (plabel, _items) in QUICK_PRESETS.items():
+            act = preset_menu.addAction(plabel)
+            act.triggered.connect(lambda _c=False, k=pkey: self._apply_preset(k))
+        self.btn_presets.setMenu(preset_menu)
+        seg_row.addWidget(self.btn_presets)
+
+        self.btn_route_tester = QPushButton("تست مسیر")
+        self.btn_route_tester.setObjectName("FilterChip")
+        self.btn_route_tester.setCheckable(True)
+        self.btn_route_tester.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_route_tester.setToolTip("نمایش تستر آفلاین: این سایت یا برنامه دقیقاً از کجا رد میشه؟")
+        self.btn_route_tester.toggled.connect(self._on_toggle_route_tester)
+        seg_row.addWidget(self.btn_route_tester)
         root.addLayout(seg_row)
+
+        # Collapsible single-line offline Route Tester bar (hidden by default — zero clutter)
+        self.route_bar = QFrame()
+        self.route_bar.setObjectName("RouteTesterBar")
+        rb_lay = QHBoxLayout(self.route_bar)
+        rb_lay.setContentsMargins(10, 7, 10, 7)
+        rb_lay.setSpacing(10)
+        self.route_input = QLineEdit()
+        self.route_input.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.route_input.setPlaceholderText("muse.ai  /  ems.sbu.ac.ir  /  REPO.exe")
+        self.route_input.setClearButtonEnabled(True)
+        self.route_input.setMaximumWidth(280)
+        self.route_input.textChanged.connect(self._update_route_test)
+        self.route_badge = make_badge("آماده تست", "neutral")
+        self.route_detail_lbl = make_rtl_label("نام یک دامنه یا برنامه را بنویسید تا مسیرش دقیقاً نمایش داده شود.", "Muted", word_wrap=True)
+        rb_lay.addWidget(make_rtl_label("این از کجا رد میشه؟", "SecondaryText"))
+        rb_lay.addWidget(self.route_input)
+        rb_lay.addWidget(self.route_badge)
+        rb_lay.addWidget(self.route_detail_lbl, 1)
+        self.route_bar.hide()
+        root.addWidget(self.route_bar)
 
         self.mode_stack = QStackedWidget()
         direct_widget = QWidget()
@@ -478,6 +523,8 @@ class DomainsPage(QWidget):
         )
         if self.mode_stack.currentIndex() == 1:
             self.refresh_policies()
+        if self.route_bar.isVisible():
+            self._update_route_test(self.route_input.text())
 
     def _on_cell_double_clicked(self, row: int, column: int) -> None:
         # Power-user shortcut: double-click anywhere on the row (except toggle/actions) opens edit.
@@ -632,6 +679,92 @@ class DomainsPage(QWidget):
     def show_verify_dialog(self, domain: str, results: list[DomainVerifyResult]) -> None:
         dlg = VerifyResultsDialog(domain, results, self)
         dlg.exec()
+
+    # ── Quick Presets & Instant Offline Route Tester ───────────────────────
+
+    def _on_toggle_route_tester(self, checked: bool) -> None:
+        self.route_bar.setVisible(checked)
+        if checked:
+            self.route_input.setFocus()
+            self._update_route_test(self.route_input.text())
+
+    def _update_route_test(self, text: str) -> None:
+        dec = explain_route(text, self.registry, profiles_by_client=self._profiles_cache)
+        badge_map = {
+            "policy": "ok",
+            "direct": "info",
+            "proxy": "neutral",
+            "unknown": "warn" if dec.kind == "invalid" and text.strip() else "neutral",
+        }
+        kind = badge_map.get(dec.route, "neutral")
+        self.route_badge.setText(dec.route_label_fa)
+        self.route_badge.setProperty("badge", kind)
+        self.route_badge.style().unpolish(self.route_badge)
+        self.route_badge.style().polish(self.route_badge)
+
+        parts: list[str] = []
+        if dec.matched_rule:
+            parts.append(dec.matched_rule)
+        if dec.client_note:
+            parts.append(dec.client_note)
+        if dec.overlap_note:
+            parts.append(dec.overlap_note)
+        if dec.warnings:
+            parts.append(" • ".join(dec.warnings))
+        self.route_detail_lbl.setText("  |  ".join(parts) if parts else "نام یک دامنه یا برنامه را بنویسید.")
+
+    def _apply_preset(self, preset_key: str) -> None:
+        if preset_key not in QUICK_PRESETS:
+            return
+        label, entries = QUICK_PRESETS[preset_key]
+        if self.mode_stack.currentIndex() == 1:
+            # On Multi-Outbound tab, open PolicyDialog pre-filled so user picks a server in 1 click
+            profiles = self._load_profiles()
+            seed = RoutingPolicy(
+                name=label,
+                match_type="domain",
+                targets=[dom for dom, _lbl in entries],
+                outbound_remark="",
+                target_client="both",
+                enabled=True,
+            )
+            dlg = PolicyDialog(self.registry, profiles, parent=self, policy=seed)
+            dlg.setWindowTitle(f"پک آماده: {label}")
+            if dlg.exec() != PolicyDialog.DialogCode.Accepted:
+                return
+            name, mtype, targets, remark, tclient, enabled = dlg.values()
+            pre_snap = self.registry.to_dict()
+            try:
+                pol = self.registry.add_policy(name, mtype, targets, remark, tclient, enabled)
+                self.refresh_policies()
+                self.policies_changed.emit(f"افزودن پک آماده «{pol.name}»", pre_snap)
+                self.toast_requested.emit(f"پک «{label}» به مسیریابی چندخروجی افزوده شد.", "ok")
+            except ValueError as exc:
+                QMessageBox.warning(self, "خطا در افزودن پک", str(exc))
+            return
+
+        # On Direct bypass tab: smartly add missing domains without duplicates
+        pre_snap = self.registry.to_dict()
+        added = 0
+        skipped = 0
+        for dom, tag in entries:
+            try:
+                self.registry.add_rule(dom, include_subdomains=True, label=tag, enabled=True)
+                added += 1
+            except ValueError:
+                skipped += 1
+        self.refresh_table()
+        if self.route_bar.isVisible():
+            self._update_route_test(self.route_input.text())
+        if added:
+            self.rules_changed.emit(f"افزودن پک آماده «{label}» ({fa_num(added)} دامنه)", pre_snap)
+            self.toast_requested.emit(
+                f"{fa_num(added)} دامنه از پک «{label}» اضافه شد"
+                + (f" ({fa_num(skipped)} تکراری رد شد)." if skipped else "."),
+                "ok",
+            )
+        else:
+            self.toast_requested.emit(f"همه دامنه‌های پک «{label}» قبلاً ثبت شده بودند.", "info")
 
     # ── Multi-Outbound Routing Policies Segment ────────────────────────────
 

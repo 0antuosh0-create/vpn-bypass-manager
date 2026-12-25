@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QPushButton,
     QSizePolicy,
     QTableWidget,
     QVBoxLayout,
@@ -88,17 +90,60 @@ def make_mono_label(text: str, align_start: bool = True, align_right: bool = Fal
     return lbl
 
 
+class _HelpPopoverDialog(QDialog):
+    """Lightweight, warm, short contextual help card opened from the page header '؟' button."""
+
+    def __init__(self, title: str, body: str, tip: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(f"راهنما — {title}")
+        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.setMinimumWidth(360)
+        self.setMaximumWidth(440)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 14)
+        lay.setSpacing(10)
+
+        hdr = make_rtl_label(title, "SectionTitle")
+        lay.addWidget(hdr)
+
+        desc = make_rtl_label(body, "SecondaryText", word_wrap=True)
+        lay.addWidget(desc)
+
+        if tip:
+            tip_box = QFrame()
+            tip_box.setObjectName("InfoBanner")
+            tl = QVBoxLayout(tip_box)
+            tl.setContentsMargins(10, 7, 10, 7)
+            tl.addWidget(make_rtl_label(f"نکته: {tip}", "InfoText", word_wrap=True))
+            lay.addWidget(tip_box)
+
+        row = QHBoxLayout()
+        row.addStretch()
+        ok_btn = QPushButton("گرفتم")
+        ok_btn.setObjectName("PrimaryButton")
+        ok_btn.setProperty("compact", True)
+        ok_btn.clicked.connect(self.accept)
+        row.addWidget(ok_btn)
+        lay.addLayout(row)
+
+
 class PageHeader(QWidget):
-    """Consistent Fluent 2 + Linear page header: RTL title, muted subtitle, actions, and hairline rule."""
+    """Consistent Fluent 2 + Linear page header: RTL title, muted subtitle, actions, optional '؟' help."""
 
     def __init__(
         self,
         title: str,
         subtitle: str = "",
         parent: QWidget | None = None,
+        help_body: str = "",
+        help_tip: str = "",
     ) -> None:
         super().__init__(parent)
         self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self._help_title = title
+        self._help_body = help_body
+        self._help_tip = help_tip
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -110,8 +155,23 @@ class PageHeader(QWidget):
 
         tbox = QVBoxLayout()
         tbox.setSpacing(3)
+        title_row = QHBoxLayout()
+        title_row.setContentsMargins(0, 0, 0, 0)
+        title_row.setSpacing(8)
         self.title_lbl = make_rtl_label(title, "PageTitle")
-        tbox.addWidget(self.title_lbl)
+        title_row.addWidget(self.title_lbl)
+        self.help_btn: QPushButton | None = None
+        if help_body:
+            hb = QPushButton("؟")
+            hb.setObjectName("HelpBtn")
+            hb.setCursor(Qt.CursorShape.PointingHandCursor)
+            hb.setToolTip("راهنمای کوتاه این صفحه")
+            hb.setAccessibleName(f"راهنمای {title}")
+            hb.clicked.connect(self._show_help)
+            title_row.addWidget(hb)
+            self.help_btn = hb
+        title_row.addStretch(1)
+        tbox.addLayout(title_row)
 
         self.sub_lbl = make_rtl_label(subtitle, "Muted", word_wrap=True)
         if not subtitle:
@@ -125,6 +185,12 @@ class PageHeader(QWidget):
 
         outer.addLayout(self._row)
         outer.addWidget(make_divider())
+
+    def _show_help(self) -> None:
+        if not self._help_body:
+            return
+        dlg = _HelpPopoverDialog(self._help_title, self._help_body, self._help_tip, self)
+        dlg.exec()
 
     def add_action(self, widget: QWidget) -> None:
         self._actions.addWidget(widget)

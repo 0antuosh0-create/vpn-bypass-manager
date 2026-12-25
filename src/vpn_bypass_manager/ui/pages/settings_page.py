@@ -21,14 +21,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from vpn_bypass_manager.core.registry import DomainRegistry
+from vpn_bypass_manager.core.registry import DomainRegistry, atomic_write_json
+from vpn_bypass_manager.ui import fa_num
 from vpn_bypass_manager.ui.widgets.components import PageHeader, make_divider, make_mono_label, make_rtl_label
 
 
 class SettingsPage(QWidget):
-    """Configures UI theme, automatic sync / UAC behavior, and optional client folder overrides."""
+    """Configures UI theme, automatic sync / UAC behavior, portable rules I/O, and client folder overrides."""
 
     settings_saved = Signal()
+    rules_imported = Signal(str, object)  # (operation_label, pre_registry_snapshot)
     theme_changed = Signal(str)
     setup_wizard_requested = Signal()
 
@@ -43,6 +45,8 @@ class SettingsPage(QWidget):
         hdr = PageHeader(
             "تنظیمات",
             "پیکربندی پوسته، رفتار همگام‌سازی خودکار، دسترسی UAC و مسیر کلاینت‌های VPN",
+            help_body="اینجا می‌تونی رفتار خودکار برنامه، مسیر پوشه‌ها و خروجی/ورود بدون رمز قوانین رو تنظیم کنی.",
+            help_tip="فایل Export JSON هیچ رمز، آدرس سرور یا مسیر شخصی نداره؛ با خیال راحت می‌تونی به سیستم دیگه ببری.",
         )
         save_top = QPushButton("ذخیره تنظیمات")
         save_top.setObjectName("PrimaryButton")
@@ -179,6 +183,29 @@ class SettingsPage(QWidget):
         lw.addWidget(wizard_btn)
         body_lay.addWidget(p_wiz)
 
+        # Portable secret-free Export / Import panel
+        p_io = QFrame()
+        p_io.setObjectName("Panel")
+        lio = QHBoxLayout(p_io)
+        lio.setContentsMargins(16, 12, 16, 12)
+        lio.setSpacing(10)
+        io_col = QVBoxLayout()
+        io_col.setSpacing(2)
+        io_col.addWidget(make_rtl_label("خروجی و ورود قوانین (بدون رمز)", "SectionTitle"))
+        io_col.addWidget(make_rtl_label(
+            "فقط قوانین دامنه، تنظیمات دانلود و سیاست‌های چندخروجی ذخیره می‌شوند (بدون رمز، آدرس سرور یا مسیر سیستم).",
+            "Muted",
+            word_wrap=True,
+        ))
+        self.btn_export_bundle = QPushButton("خروجی قوانین (JSON)")
+        self.btn_export_bundle.clicked.connect(self._export_portable_bundle)
+        self.btn_import_bundle = QPushButton("ورود قوانین (JSON)")
+        self.btn_import_bundle.clicked.connect(self._import_portable_bundle)
+        lio.addLayout(io_col, 1)
+        lio.addWidget(self.btn_export_bundle)
+        lio.addWidget(self.btn_import_bundle)
+        body_lay.addWidget(p_io)
+
         # Data & logs panel
         p3 = QFrame()
         p3.setObjectName("Panel")
@@ -294,6 +321,56 @@ class SettingsPage(QWidget):
             self.save_status_lbl.setText("تنظیمات با موفقیت ذخیره و اعمال شد.")
         self.save_status_lbl.show()
         self.settings_saved.emit()
+
+    def _export_portable_bundle(self) -> None:
+        path_str, _ = QFileDialog.getSaveFileName(
+            self,
+            "خروجی بدون رمز از قوانین (JSON)",
+            str(Path.home() / "vpn-bypass-rules.json"),
+            "فایل JSON (*.json)",
+        )
+        if not path_str:
+            return
+        try:
+            import json
+
+            payload = json.loads(self.registry.export_portable_bundle())
+            atomic_write_json(Path(path_str), payload)
+            QMessageBox.information(
+                self,
+                "خروجی ذخیره شد",
+                "فایل بدون رمز قوانین با موفقیت ذخیره شد.",
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "خطا در خروجی", f"ذخیره فایل ممکن نشد: {exc}")
+
+    def _import_portable_bundle(self) -> None:
+        path_str, _ = QFileDialog.getOpenFileName(
+            self,
+            "ورود قوانین از فایل JSON",
+            str(Path.home()),
+            "فایل JSON (*.json);;همه فایل‌ها (*.*)",
+        )
+        if not path_str:
+            return
+        pre_snap = self.registry.to_dict()
+        try:
+            content = Path(path_str).read_text(encoding="utf-8-sig")
+            added_r, added_p, dl_upd = self.registry.import_portable_bundle(content)
+            msg = (
+                f"قوانین دامنه افزوده‌شده: {fa_num(added_r)}\n"
+                f"سیاست‌های چندخروجی افزوده‌شده: {fa_num(added_p)}\n"
+                f"تنظیمات دانلود: {'بروزرسانی شد' if dl_upd else 'بدون تغییر'}"
+            )
+            QMessageBox.information(self, "ورود قوانین انجام شد", msg)
+            self.rules_imported.emit(
+                f"ورود بسته قوانین ({fa_num(added_r)} دامنه، {fa_num(added_p)} سیاست)",
+                pre_snap,
+            )
+        except ValueError as exc:
+            QMessageBox.warning(self, "فایل نامعتبر", f"ورود قوانین انجام نشد و اطلاعات فعلی دست نخورد:\n{exc}")
+        except OSError as exc:
+            QMessageBox.warning(self, "خطا در خواندن فایل", f"خواندن فایل ممکن نشد: {exc}")
 
     def _open_data_dir(self) -> None:
         try:

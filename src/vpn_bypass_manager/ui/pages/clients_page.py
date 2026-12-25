@@ -42,6 +42,8 @@ class ClientsPage(QWidget):
         hdr = PageHeader(
             "کلاینت‌های VPN",
             "وضعیت نصب، حالت مسیریابی، قابلیت‌های پشتیبانی‌شده، همگام‌سازی و راه‌اندازی مجدد امن",
+            help_body="دو تا VPN هم‌زمان روی TUN مثل دو تا راننده پشت یه فرمونه؛ یکی رو از Tray ببند تا جاده صاف شه.",
+            help_tip="وقتی تغییرات فایل روی v2rayN یا PattN ذخیره بشه، فقط یک‌بار ری‌استارت لازم داری تا هسته قوانین تازه رو بخونه.",
         )
         ref_btn = QPushButton("بروزرسانی وضعیت")
         ref_btn.clicked.connect(self.refresh_requested.emit)

@@ -576,6 +576,29 @@ def build_stylesheet(theme_name: str, font_family: str = "Vazirmatn UI") -> str:
     QPushButton#DisclosureBtn:hover {{
         color: {p['text']};
     }}
+    QPushButton#HelpBtn {{
+        background-color: transparent;
+        border: 1px solid {p['border']};
+        border-radius: 13px;
+        min-width: 26px;
+        max-width: 26px;
+        min-height: 26px;
+        max-height: 26px;
+        padding: 0px;
+        color: {p['muted']};
+        font-size: 12.5px;
+        font-weight: 700;
+    }}
+    QPushButton#HelpBtn:hover {{
+        background-color: {p['surface_alt']};
+        border-color: {p['border_strong']};
+        color: {p['text']};
+    }}
+    QFrame#RouteTesterBar {{
+        background-color: {p['surface_alt']};
+        border: 1px solid {p['border']};
+        border-radius: 7px;
+    }}
     QFrame#GroupHeaderRow {{
         background-color: {p['surface_alt']};
         border-bottom: 1px solid {p['hairline']};

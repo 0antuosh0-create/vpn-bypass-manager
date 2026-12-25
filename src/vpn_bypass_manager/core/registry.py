@@ -668,6 +668,237 @@ class DomainRegistry:
     def export_rules_text(self) -> str:
         return "\n".join(r.domain for r in self.rules)
 
+    def export_portable_bundle(self) -> str:
+        """Export a strictly secret-free, path-free, PII-free portable JSON bundle."""
+        with self._lock:
+            payload = {
+                "format": "vpn-bypass-manager-bundle",
+                "schema_version": 1,
+                "exported_at": utc_now_iso(),
+                "rules": [
+                    {
+                        "domain": r.domain,
+                        "include_subdomains": bool(r.include_subdomains),
+                        "enabled": bool(r.enabled),
+                        "label": r.label,
+                    }
+                    for r in self.rules
+                ],
+                "download_routing": {
+                    "mode": self.download_routing.mode if self.download_routing.mode in ("vpn", "direct") else "vpn",
+                    "route_bittorrent_direct": bool(self.download_routing.route_bittorrent_direct),
+                    # Intentionally strip custom_path to prevent leaking local usernames/paths
+                    "apps": [
+                        {
+                            "exe_name": a.exe_name,
+                            "display_name": a.display_name,
+                            "enabled": bool(a.enabled),
+                            "is_builtin": bool(a.is_builtin),
+                        }
+                        for a in self.download_routing.apps
+                    ],
+                    "download_domains": [
+                        {
+                            "domain": d.domain,
+                            "include_subdomains": bool(d.include_subdomains),
+                            "enabled": bool(d.enabled),
+                            "label": d.label,
+                        }
+                        for d in self.download_routing.download_domains
+                    ],
+                },
+                "routing_policies": [
+                    {
+                        "name": p.name,
+                        "match_type": p.match_type,
+                        "targets": list(p.targets),
+                        "outbound_remark": p.outbound_remark,
+                        "target_client": p.target_client,
+                        "enabled": bool(p.enabled),
+                        "network": p.network,
+                    }
+                    for p in self.routing_policies
+                ],
+            }
+            return json.dumps(payload, indent=2, ensure_ascii=False)
+
+    def import_portable_bundle(self, content: str) -> tuple[int, int, bool]:
+        """Validate and merge a secret-free portable JSON bundle atomically.
+
+        Never mutates existing state if validation fails.
+        Returns (added_rules, added_policies, download_updated).
+        """
+        text = (content or "").strip().lstrip("\ufeff")
+        if not text:
+            raise ValueError("فایل انتخاب‌شده خالی است.")
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"ساختار JSON معتبر نیست: {exc}") from exc
+        if not isinstance(data, dict):
+            raise ValueError("فرمت فایل پشتیبان قوانین نامعتبر است.")
+        fmt = data.get("format")
+        if fmt is not None and fmt != "vpn-bypass-manager-bundle":
+            raise ValueError("این فایل مربوط به بسته قوانین VPN Bypass Manager نیست.")
+        if fmt is None and not any(k in data for k in ("rules", "routing_policies", "download_routing")):
+            raise ValueError("فایل هیچ داده قانونی (rules / routing_policies / download_routing) ندارد.")
+
+        # Validate rules first
+        raw_rules = data.get("rules") or []
+        if not isinstance(raw_rules, list) or len(raw_rules) > 2000:
+            raise ValueError("فهرست rules نامعتبر یا بیش از حد بزرگ است.")
+        parsed_rules: list[tuple[str, bool, bool, str]] = []
+        for item in raw_rules:
+            if not isinstance(item, dict) or not item.get("domain"):
+                raise ValueError("یک آیتم نامعتبر در بخش rules یافت شد.")
+            val = normalize_and_validate_domain(str(item["domain"]))
+            if not val.valid:
+                raise ValueError(f"دامنه نامعتبر در فایل: {item['domain']}")
+            parsed_rules.append((
+                val.normalized,
+                bool(item.get("include_subdomains", True)),
+                bool(item.get("enabled", True)),
+                str(item.get("label") or "").strip(),
+            ))
+
+        # Validate routing_policies first
+        raw_policies = data.get("routing_policies") or []
+        if not isinstance(raw_policies, list) or len(raw_policies) > 500:
+            raise ValueError("فهرست routing_policies نامعتبر یا بیش از حد بزرگ است.")
+        parsed_policies: list[tuple[str, str, list[str], str, str, bool, str]] = []
+        for item in raw_policies:
+            if not isinstance(item, dict):
+                raise ValueError("یک آیتم نامعتبر در بخش routing_policies یافت شد.")
+            mtype = str(item.get("match_type") or "domain").lower().strip()
+            if mtype not in ("domain", "process"):
+                raise ValueError(f"نوع سیاست نامعتبر: {mtype}")
+            tclient = str(item.get("target_client") or "both").lower().strip()
+            if tclient not in ("both", "v2rayn", "pattn"):
+                raise ValueError(f"کلاینت هدف نامعتبر: {tclient}")
+            remark = str(item.get("outbound_remark") or "").strip()
+            if not remark:
+                raise ValueError("یک سیاست فاقد نام سرور خروجی (outbound_remark) است.")
+            raw_t = item.get("targets")
+            if not isinstance(raw_t, list) or not raw_t:
+                raise ValueError("یک سیاست فاقد مقاصد معتبر است.")
+            norm_t = self._normalize_policy_targets(mtype, [str(x) for x in raw_t])
+            parsed_policies.append((
+                str(item.get("name") or remark).strip(),
+                mtype,
+                norm_t,
+                remark,
+                tclient,
+                bool(item.get("enabled", True)),
+                str(item.get("network") or "tcp,udp").strip() or "tcp,udp",
+            ))
+
+        # Validate download_routing if present
+        raw_dl = data.get("download_routing")
+        dl_update: dict[str, Any] | None = None
+        if raw_dl is not None:
+            if not isinstance(raw_dl, dict):
+                raise ValueError("بخش download_routing نامعتبر است.")
+            dl_mode = str(raw_dl.get("mode") or "vpn")
+            if dl_mode not in ("vpn", "direct"):
+                raise ValueError("حالت download_routing نامعتبر است.")
+            dl_bt = bool(raw_dl.get("route_bittorrent_direct", True))
+            dl_apps_raw = raw_dl.get("apps") or []
+            dl_doms_raw = raw_dl.get("download_domains") or []
+            if not isinstance(dl_apps_raw, list) or not isinstance(dl_doms_raw, list):
+                raise ValueError("ساختار apps یا download_domains نامعتبر است.")
+            clean_dl_apps: list[DownloadAppRule] = []
+            for a in dl_apps_raw:
+                if not isinstance(a, dict) or not a.get("exe_name"):
+                    continue
+                ok, exe_name, _p, _err = validate_exe_name_or_path(str(a["exe_name"]))
+                if ok:
+                    clean_dl_apps.append(
+                        DownloadAppRule(
+                            exe_name=exe_name,
+                            display_name=str(a.get("display_name") or exe_name).strip(),
+                            enabled=bool(a.get("enabled", True)),
+                            custom_path="",
+                            is_builtin=bool(a.get("is_builtin", False)),
+                        )
+                    )
+            clean_dl_doms: list[DomainRule] = []
+            for d in dl_doms_raw:
+                if not isinstance(d, dict) or not d.get("domain"):
+                    continue
+                val = normalize_and_validate_domain(str(d["domain"]))
+                if not val.valid:
+                    raise ValueError(f"دامنه دانلود نامعتبر: {d['domain']}")
+                clean_dl_doms.append(
+                    DomainRule(
+                        domain=val.normalized,
+                        include_subdomains=bool(d.get("include_subdomains", True)),
+                        enabled=bool(d.get("enabled", True)),
+                        label=str(d.get("label") or "").strip(),
+                    )
+                )
+            dl_update = {
+                "mode": dl_mode,
+                "route_bittorrent_direct": dl_bt,
+                "apps": clean_dl_apps,
+                "doms": clean_dl_doms,
+            }
+
+        # All validation passed -> merge cleanly inside lock with a single atomic save
+        added_rules = 0
+        added_policies = 0
+        dl_updated = False
+        with self._lock:
+            existing_doms = {r.domain.lower() for r in self.rules}
+            for dom, inc_sub, enabled, label in parsed_rules:
+                if dom.lower() in existing_doms:
+                    continue
+                self.rules.append(
+                    DomainRule(domain=dom, include_subdomains=inc_sub, enabled=enabled, label=label)
+                )
+                existing_doms.add(dom.lower())
+                added_rules += 1
+
+            existing_pol_sigs = {
+                (p.match_type, tuple(sorted(t.lower() for t in p.targets)), p.outbound_remark, p.target_client)
+                for p in self.routing_policies
+            }
+            for name, mtype, targets, remark, tclient, enabled, network in parsed_policies:
+                sig = (mtype, tuple(sorted(t.lower() for t in targets)), remark, tclient)
+                if sig in existing_pol_sigs:
+                    continue
+                self.routing_policies.append(
+                    RoutingPolicy(
+                        name=name,
+                        match_type=mtype,
+                        targets=targets,
+                        outbound_remark=remark,
+                        target_client=tclient,
+                        enabled=enabled,
+                        network=network,
+                    )
+                )
+                existing_pol_sigs.add(sig)
+                added_policies += 1
+
+            if dl_update is not None:
+                self.download_routing.mode = dl_update["mode"]
+                self.download_routing.route_bittorrent_direct = dl_update["route_bittorrent_direct"]
+                known_apps = {a.exe_name.lower() for a in self.download_routing.apps}
+                for a in dl_update["apps"]:
+                    if a.exe_name.lower() not in known_apps:
+                        self.download_routing.apps.append(a)
+                        known_apps.add(a.exe_name.lower())
+                known_dd = {d.domain.lower() for d in self.download_routing.download_domains}
+                for d in dl_update["doms"]:
+                    if d.domain.lower() not in known_dd:
+                        self.download_routing.download_domains.append(d)
+                        known_dd.add(d.domain.lower())
+                ensure_default_apps(self.download_routing)
+                dl_updated = True
+
+            self.save()
+        return added_rules, added_policies, dl_updated
+
     def import_rules(self, content: str) -> tuple[int, int, list[str]]:
         """Import JSON or newline/comma-separated domain list. Returns (added, skipped, errors)."""
         text = content.strip().lstrip("\ufeff")

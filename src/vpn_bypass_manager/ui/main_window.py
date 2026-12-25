@@ -12,10 +12,12 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPushButton,
     QProgressBar,
     QStackedWidget,
+    QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
 )
@@ -30,7 +32,7 @@ from vpn_bypass_manager.core.models import (
     DomainVerifyResult,
 )
 from vpn_bypass_manager.core.registry import DomainRegistry
-from vpn_bypass_manager.core.sync_engine import SyncEngine
+from vpn_bypass_manager.core.sync_engine import SyncEngine, detect_dual_tun_conflicts
 from vpn_bypass_manager.core.traffic_monitor import TrafficMonitor, query_windows_adapter_metadata
 from vpn_bypass_manager.core.verifier import RoutingVerifier, get_system_dns_and_ipv6_summary
 from vpn_bypass_manager.ui import fa_num
@@ -508,7 +510,15 @@ class MainWindow(QMainWindow):
 
         self.settings_page.theme_changed.connect(self.apply_theme)
         self.settings_page.settings_saved.connect(self._on_settings_saved)
+        self.settings_page.rules_imported.connect(self._on_rules_changed)
         self.settings_page.setup_wizard_requested.connect(lambda: self.open_setup_wizard(auto_start_scan=True))
+
+        # Concise System Tray quick actions (guarded for headless/offscreen runs)
+        self._tray_icon: QSystemTrayIcon | None = None
+        self._tray_status_action = None
+        self._tray_restart_v2_action = None
+        self._tray_restart_pt_action = None
+        self._setup_system_tray(ico)
 
         # Floating non-blocking toast overlay
         self.toast = ToastNotification(self)
@@ -663,6 +673,84 @@ class MainWindow(QMainWindow):
             return
         super().closeEvent(event)
 
+    def _setup_system_tray(self, ico) -> None:
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        from PySide6.QtGui import QIcon
+
+        tray = QSystemTrayIcon(self)
+        if ico is not None:
+            tray.setIcon(QIcon(str(ico)))
+        tray.setToolTip(APP_TITLE_FA)
+        menu = QMenu(self)
+        menu.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+
+        self._tray_status_action = menu.addAction("وضعیت: در حال بررسی…")
+        self._tray_status_action.setEnabled(False)
+        menu.addSeparator()
+
+        act_show = menu.addAction("باز کردن پنجره")
+        act_show.triggered.connect(self._restore_from_tray)
+        act_sync = menu.addAction("همگام‌سازی الان")
+        act_sync.triggered.connect(self._on_sync_all)
+
+        self._tray_restart_v2_action = menu.addAction("راه‌اندازی مجدد v2rayN")
+        self._tray_restart_v2_action.triggered.connect(lambda: self._on_restart_client("v2rayn"))
+        self._tray_restart_v2_action.setVisible(False)
+
+        self._tray_restart_pt_action = menu.addAction("راه‌اندازی مجدد PattN")
+        self._tray_restart_pt_action.triggered.connect(lambda: self._on_restart_client("pattn"))
+        self._tray_restart_pt_action.setVisible(False)
+
+        menu.addSeparator()
+        act_quit = menu.addAction("خروج")
+        act_quit.triggered.connect(self.close)
+
+        tray.setContextMenu(menu)
+        tray.activated.connect(self._on_tray_activated)
+        tray.show()
+        self._tray_icon = tray
+
+    def _restore_from_tray(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _on_tray_activated(self, reason) -> None:
+        if reason in (QSystemTrayIcon.ActivationReason.DoubleClick, QSystemTrayIcon.ActivationReason.Trigger):
+            self._restore_from_tray()
+
+    def _update_tray_menu(self, statuses: list[ClientStatus]) -> None:
+        if self._tray_icon is None or self._tray_status_action is None:
+            return
+        dual_tun = detect_dual_tun_conflicts(statuses)
+        supported = [s for s in statuses if s.installed and s.supports_domain_bypass]
+        restart_pending = [s.display_name for s in supported if s.restart_required]
+        if dual_tun:
+            st_txt = f"تداخل TUN! ({' و '.join(dual_tun)})"
+        elif restart_pending:
+            st_txt = f"نیاز به ری‌استارت {' و '.join(restart_pending)}"
+        elif any(not (s.in_sync and s.download_in_sync) for s in supported):
+            st_txt = "مغایرت قوانین — نیاز به همگام‌سازی"
+        else:
+            st_txt = "همگام است"
+        self._tray_status_action.setText(st_txt)
+        self._tray_icon.setToolTip(f"{APP_TITLE_FA} — {st_txt}")
+
+        by_id = {s.client_id: s for s in supported}
+        for cid, act in (("v2rayn", self._tray_restart_v2_action), ("pattn", self._tray_restart_pt_action)):
+            if act is None:
+                continue
+            st = by_id.get(cid)
+            show = bool(st and (st.running or st.restart_required))
+            act.setVisible(show)
+            if show and st is not None:
+                act.setText(
+                    f"راه‌اندازی مجدد {st.display_name} (نیاز است)"
+                    if st.restart_required
+                    else f"راه‌اندازی مجدد {st.display_name}"
+                )
+
     def prepare_shutdown(self) -> None:
         """Stop timers and prevent new background workers from spawning before teardown."""
         self._closing = True
@@ -670,6 +758,10 @@ class MainWindow(QMainWindow):
         self._sync_queue.clear()
         if hasattr(self, "_traffic_timer"):
             self._traffic_timer.stop()
+        if self._tray_icon is not None:
+            self._tray_icon.hide()
+            self._tray_icon.deleteLater()
+            self._tray_icon = None
 
     def wait_for_workers(self, timeout_ms: int = 5000) -> None:
         """Wait for active background threads to finish cleanly."""
@@ -971,6 +1063,7 @@ class MainWindow(QMainWindow):
             self.sb_mode_dot.style().polish(self.sb_mode_dot)
         self.sb_mode_lbl.setText("متصل" if connected_any else "آماده")
         self._update_sidebar_badges(statuses)
+        self._update_tray_menu(statuses)
 
     def _set_sync_busy(self, busy: bool) -> None:
         # Keep the app fluid and browsable! Only disable the conflicting sync triggers, NOT the entire window.
