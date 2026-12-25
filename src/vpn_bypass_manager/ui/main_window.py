@@ -483,7 +483,9 @@ class MainWindow(QMainWindow):
         self.overview_page.refresh_requested.connect(self._on_manual_refresh)
         self.overview_page.toast_requested.connect(self.show_toast)
 
+        self.domains_page.set_policy_profiles_provider(self._load_policy_profiles)
         self.domains_page.rules_changed.connect(self._on_rules_changed)
+        self.domains_page.policies_changed.connect(self._on_rules_changed)
         self.domains_page.sync_requested.connect(self._on_sync_all)
         self.domains_page.verify_domain_requested.connect(self._on_verify_single)
         self.domains_page.verify_all_requested.connect(self._on_verify_all)
@@ -687,6 +689,16 @@ class MainWindow(QMainWindow):
                     worker.wait(timeout_ms)
                 except RuntimeError:
                     pass
+
+    def _load_policy_profiles(self) -> dict:
+        from vpn_bypass_manager.adapters.v2rayn import V2RayNAdapter
+
+        out: dict = {}
+        for cid in ("v2rayn", "pattn"):
+            ad = self.sync_engine.get_adapter(cid)
+            if isinstance(ad, V2RayNAdapter):
+                out[cid] = ad.list_available_profiles()
+        return out
 
     def _on_settings_saved(self) -> None:
         self.sync_engine.refresh_adapters()

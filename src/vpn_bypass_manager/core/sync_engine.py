@@ -131,7 +131,22 @@ class SyncEngine:
         for adapter in self.adapters:
             try:
                 managed = self.registry.get_managed_tokens(adapter.client_id)
-                expected = set(effective_domain_set) if adapter.supports_domain_bypass else set()
+                claimed_domains: set[str] = set()
+                expected_pol_ids: set[str] = set()
+                client_policies = []
+                if isinstance(adapter, V2RayNAdapter):
+                    client_policies = self.registry.enabled_policies(adapter.client_id)
+                    if client_policies:
+                        profiles = adapter.list_available_profiles()
+                        expected_pol_ids = set(adapter.resolvable_policy_ids(client_policies, profiles))
+                        for pol in client_policies:
+                            if pol.match_type == "domain" and f"940000000000001{pol.id}" in expected_pol_ids:
+                                claimed_domains.update(t.strip().lower() for t in pol.targets)
+                expected_direct_for_client = {
+                    d for d in effective_domain_set
+                    if d not in claimed_domains and not any(d.endswith(f".{c}") for c in claimed_domains)
+                }
+                expected = set(expected_direct_for_client) if adapter.supports_domain_bypass else set()
                 st = adapter.get_status(
                     managed_domains=expected or managed,
                     process_snapshot=proc_snapshot,
@@ -169,8 +184,12 @@ class SyncEngine:
 
                     if adapter.client_id not in disabled_clients:
                         current_domains = {e.domain for e in adapter.read_rules()}
-                        missing_domains = sorted(effective_domain_set - current_domains)
-                        stale_domains = sorted((managed - effective_domain_set) & current_domains)
+                        policy_drift = False
+                        if isinstance(adapter, V2RayNAdapter):
+                            actual_pol_ids = set(adapter.read_managed_policy_ids())
+                            policy_drift = expected_pol_ids != actual_pol_ids
+                        missing_domains = sorted(expected_direct_for_client - current_domains)
+                        stale_domains = sorted((managed - expected_direct_for_client) & current_domains)
                         missing_apps: list[str] = []
                         stale_apps: list[str] = []
                         if st.supports_process_bypass:
@@ -185,6 +204,7 @@ class SyncEngine:
                             missing_apps=missing_apps,
                             stale_managed_apps=stale_apps,
                             bittorrent_drift=bt_drift,
+                            policy_drift=policy_drift,
                             needs_restart=bool(st.restart_required),
                             elevated=bool(st.elevated),
                         )
@@ -292,6 +312,7 @@ class SyncEngine:
         expected_domains: set[str],
         expected_apps: set[str],
         expected_bt: bool | None = None,
+        expected_policy_ids: set[str] | None = None,
     ) -> tuple[bool, str]:
         """Re-read a client's persisted rules after sync to confirm convergence."""
         current_domains = {e.domain for e in adapter.read_rules()}
@@ -319,6 +340,10 @@ class SyncEngine:
                 parts.append("قانون BitTorrent منطبق نیست")
             elif not expected_bt and has_managed_bt:
                 parts.append("قانون BitTorrent مدیریت‌شده حذف نشد")
+        if expected_policy_ids is not None and isinstance(adapter, V2RayNAdapter):
+            actual_pol_ids = set(adapter.read_managed_policy_ids())
+            if actual_pol_ids != expected_policy_ids:
+                parts.append("سیاست‌های چندخروجی منطبق نیستند")
         if parts:
             return (False, "؛ ".join(parts))
         return (True, "همگام‌سازی پس از اعمال تأیید شد.")
@@ -411,15 +436,31 @@ class SyncEngine:
                 prev_managed = self.registry.get_managed_tokens(adapter.client_id)
                 prev_apps = self.registry.get_managed_apps(adapter.client_id)
                 prev_bt = self.registry.get_managed_bittorrent(adapter.client_id)
+                client_policies = (
+                    self.registry.enabled_policies(adapter.client_id)
+                    if isinstance(adapter, V2RayNAdapter)
+                    else []
+                )
                 try:
-                    res = adapter.apply_rules(
-                        effective_domains,
-                        prev_managed,
-                        download_apps=effective_apps,
-                        previously_managed_apps=prev_apps,
-                        route_bittorrent_direct=bt_direct,
-                        previously_managed_bittorrent=prev_bt,
-                    )
+                    if isinstance(adapter, V2RayNAdapter):
+                        res = adapter.apply_rules(
+                            effective_domains,
+                            prev_managed,
+                            download_apps=effective_apps,
+                            previously_managed_apps=prev_apps,
+                            route_bittorrent_direct=bt_direct,
+                            previously_managed_bittorrent=prev_bt,
+                            routing_policies=client_policies,
+                        )
+                    else:
+                        res = adapter.apply_rules(
+                            effective_domains,
+                            prev_managed,
+                            download_apps=effective_apps,
+                            previously_managed_apps=prev_apps,
+                            route_bittorrent_direct=bt_direct,
+                            previously_managed_bittorrent=prev_bt,
+                        )
                 except Exception as exc:
                     logger.exception("Adapter %s failed during sync", adapter.client_id)
                     res = ClientSyncResult(
@@ -437,9 +478,21 @@ class SyncEngine:
                 if res.success and not res.skipped:
                     any_ok = True
                     expected_dom_set = {r.domain for r in effective_domains}
+                    expected_pol_ids: set[str] | None = None
+                    if isinstance(adapter, V2RayNAdapter):
+                        profs = adapter.list_available_profiles() if client_policies else []
+                        expected_pol_ids = set(adapter.resolvable_policy_ids(client_policies, profs))
+                        claimed_doms: set[str] = set()
+                        for pol in client_policies:
+                            if pol.match_type == "domain" and f"940000000000001{pol.id}" in expected_pol_ids:
+                                claimed_doms.update(t.strip().lower() for t in pol.targets)
+                        expected_dom_set = {
+                            d for d in expected_dom_set
+                            if d not in claimed_doms and not any(d.endswith(f".{c}") for c in claimed_doms)
+                        }
                     expected_app_set = {a.exe_name.lower() for a in effective_apps}
                     self.registry.set_managed_tokens(
-                        adapter.client_id, [r.domain for r in effective_domains]
+                        adapter.client_id, sorted(expected_dom_set)
                     )
                     if adapter.supports_process_bypass:
                         self.registry.set_managed_apps(
@@ -454,7 +507,11 @@ class SyncEngine:
                     try:
                         expected_bt_flag = (bt_direct and supports_bt) if supports_bt else None
                         ver_ok, ver_msg = self.verify_client_sync(
-                            adapter, expected_dom_set, expected_app_set, expected_bt=expected_bt_flag
+                            adapter,
+                            expected_dom_set,
+                            expected_app_set,
+                            expected_bt=expected_bt_flag,
+                            expected_policy_ids=expected_pol_ids,
                         )
                         res.verified = ver_ok
                         res.verification_summary = ver_msg

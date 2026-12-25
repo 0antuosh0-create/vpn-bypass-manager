@@ -452,6 +452,51 @@ def build_topology_snapshot(
     for pid in phys_node_ids:
         edges.append(TopologyEdge(pid, "path:direct", "مستقیم", "direct", dir_conf, True))
 
+    # Optional secondary outbound node (only rendered when >=1 enabled RoutingPolicy targets an installed fork)
+    fork_clients = [c for c in supported_clients if c.client_id in ("v2rayn", "pattn")]
+    active_policies = [
+        pol for pol in registry.enabled_policies()
+        if any(pol.target_client in ("both", fc.client_id) for fc in fork_clients)
+    ]
+    if active_policies and fork_clients:
+        unique_remarks = sorted({pol.outbound_remark for pol in active_policies if pol.outbound_remark})
+        dom_cnt = sum(1 for pol in active_policies if pol.match_type == "domain")
+        proc_cnt = sum(1 for pol in active_policies if pol.match_type == "process")
+        pol_sub = unique_remarks[0] if len(unique_remarks) == 1 else f"{fa_num(len(unique_remarks))} سرور مجزا"
+        pol_details: list[tuple[str, str]] = [
+            ("سیاست‌های فعال", fa_num(len(active_policies))),
+            ("سیاست دامنه / برنامه", f"{fa_num(dom_cnt)} دامنه  •  {fa_num(proc_cnt)} برنامه"),
+            ("سرورهای خروجی", "، ".join(unique_remarks[:4]) or "—"),
+            ("اولویت", "مقدم بر استثنای مستقیم"),
+            ("اطمینان مسیر", "استنباط‌شده (تا زمان بارگذاری در هسته)"),
+        ]
+        nodes.append(
+            TopologyNode(
+                id="path:policy",
+                kind="path_policy",
+                column=0,
+                title="خروجی دوم",
+                subtitle=pol_sub,
+                metric=f"{fa_num(len(active_policies))} سیاست",
+                status="active",
+                confidence="inferred",
+                icon="clients",
+                details=pol_details,
+            )
+        )
+        for fc in fork_clients:
+            if any(pol.target_client in ("both", fc.client_id) for pol in active_policies):
+                edges.append(
+                    TopologyEdge(
+                        f"client:{fc.client_id}",
+                        "path:policy",
+                        "خروجی دوم",
+                        "vpn",
+                        "inferred",
+                        bool(fc.running or fc.connected),
+                    )
+                )
+
     # Gateway node (real IPv4 gateway from route print -4)
     gws = net.get("ipv4_gateways") or []
     gw_ips: list[str] = []

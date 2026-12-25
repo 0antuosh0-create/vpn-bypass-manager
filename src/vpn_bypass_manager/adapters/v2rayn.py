@@ -25,6 +25,8 @@ from vpn_bypass_manager.core.models import (
     DomainRule,
     DomainVerifyResult,
     DownloadAppRule,
+    ProfileSummary,
+    RoutingPolicy,
     VerificationStage,
 )
 from vpn_bypass_manager.core.registry import atomic_write_json
@@ -34,6 +36,8 @@ logger = logging.getLogger("vpn_bypass_manager.adapters.v2rayn")
 MANAGED_RULE_ID = "9400000000000000001"
 MANAGED_DOWNLOAD_APPS_RULE_ID = "9400000000000000002"
 MANAGED_BITTORRENT_RULE_ID = "9400000000000000003"
+MANAGED_POLICY_ID_PREFIX = "940000000000001"
+MANAGED_POLICY_REMARK_PREFIX = "VPNBypassManager Policy:"
 MANAGED_RULE_REMARKS = {
     "SBU Direct Bypass",
     "VPNBypassManager Direct",
@@ -41,6 +45,25 @@ MANAGED_RULE_REMARKS = {
     "VPNBypassManager BitTorrent Direct",
 }
 MANAGED_DNS_TAG = "direct-dns-vbm"
+
+
+def _policy_rule_id(policy_id: str) -> str:
+    return f"{MANAGED_POLICY_ID_PREFIX}{policy_id}"
+
+
+def _is_managed_policy_rule(rule: dict[str, Any]) -> bool:
+    rid = str(rule.get("Id") or "")
+    rem = str(rule.get("Remarks") or "")
+    return rid.startswith(MANAGED_POLICY_ID_PREFIX) or rem.startswith(MANAGED_POLICY_REMARK_PREFIX)
+
+
+def _is_domain_claimed_by_policy(domain: str, claimed_domains: set[str]) -> bool:
+    if not claimed_domains:
+        return False
+    low = domain.strip().lower()
+    if low in claimed_domains:
+        return True
+    return any(low.endswith(f".{p}") for p in claimed_domains)
 
 
 def _parse_lnk_binary(lnk_path: Path) -> Path | None:
@@ -378,6 +401,104 @@ class V2RayNAdapter(VpnClientAdapter):
                 return True
         return False
 
+    def list_available_profiles(self) -> list[ProfileSummary]:
+        """Read secret-free ProfileItem metadata (IndexId, Remarks, ConfigType, Subid) read-only."""
+        if not self.db_path or not self.db_path.exists():
+            return []
+        conn: sqlite3.Connection | None = None
+        try:
+            uri = f"{self.db_path.resolve().as_uri()}?mode=ro"
+            conn = sqlite3.connect(uri, uri=True, timeout=5.0)
+            rows = conn.execute(
+                "SELECT IndexId, Remarks, ConfigType, Subid FROM ProfileItem"
+            ).fetchall()
+        except sqlite3.Error as exc:
+            logger.warning("Failed reading ProfileItem metadata from %s: %s", self.display_name, exc)
+            return []
+        finally:
+            if conn is not None:
+                conn.close()
+
+        counts: dict[str, int] = {}
+        cleaned_rows: list[tuple[str, str, int, str]] = []
+        for idx_id, remarks, cfg_type, sub_id in rows:
+            rem = str(remarks or "").strip()
+            if not rem:
+                continue
+            counts[rem] = counts.get(rem, 0) + 1
+            cleaned_rows.append((str(idx_id or ""), rem, int(cfg_type or 0), str(sub_id or "")))
+
+        profiles = [
+            ProfileSummary(
+                index_id=idx_id,
+                remarks=rem,
+                config_type=cfg_type,
+                sub_id=sub_id,
+                client_id=self.client_id,
+                duplicate_count=counts.get(rem, 1),
+            )
+            for idx_id, rem, cfg_type, sub_id in cleaned_rows
+        ]
+        profiles.sort(key=lambda p: (p.remarks.lower(), p.index_id))
+        return profiles
+
+    def evaluate_policy_status(
+        self,
+        policy: RoutingPolicy,
+        profiles: list[ProfileSummary] | None = None,
+    ) -> tuple[str, str]:
+        """Validate a RoutingPolicy target against saved profiles.
+
+        Returns (status, detail_fa) where status is 'ok', 'missing', or 'duplicate'.
+        """
+        remark = policy.outbound_remark.strip()
+        if not remark:
+            return ("missing", "نام سرور خروجی خالی است.")
+        profs = self.list_available_profiles() if profiles is None else profiles
+        matches = [p for p in profs if p.remarks == remark]
+        if not matches:
+            return ("missing", f"سرور «{remark}» در {self.display_name} یافت نشد.")
+        if len(matches) > 1:
+            return (
+                "duplicate",
+                f"نام «{remark}» در {self.display_name} {len(matches)} بار تکرار شده است.",
+            )
+        return ("ok", f"متصل به «{remark}»")
+
+    def read_managed_policy_ids(self) -> list[str]:
+        """Return managed RoutingPolicy rule IDs present in the active RoutingItem."""
+        row = self._read_active_routing_row()
+        if not row:
+            return []
+        ids: list[str] = []
+        for rule in row[3]:
+            if _is_managed_policy_rule(rule) and rule.get("Enabled", True):
+                rid = str(rule.get("Id") or "")
+                if rid and rid not in ids:
+                    ids.append(rid)
+        return ids
+
+    def resolvable_policy_ids(
+        self,
+        policies: list[RoutingPolicy],
+        profiles: list[ProfileSummary] | None = None,
+    ) -> list[str]:
+        """Return rule IDs of enabled policies that can safely be injected into this client."""
+        if not policies:
+            return []
+        profs = self.list_available_profiles() if profiles is None else profiles
+        expected: list[str] = []
+        for pol in policies:
+            if not pol.enabled or pol.target_client not in ("both", self.client_id):
+                continue
+            st, _detail = self.evaluate_policy_status(pol, profs)
+            if st == "missing":
+                continue
+            if st == "duplicate" and self.strict_own_process_only:
+                continue
+            expected.append(_policy_rule_id(pol.id))
+        return expected
+
     def _current_core_snapshot(
         self,
         process_snapshot: dict[str, list[int]] | None = None,
@@ -639,9 +760,20 @@ class V2RayNAdapter(VpnClientAdapter):
         apps_to_remove: set[str],
         route_bittorrent_direct: bool,
         previously_managed_bittorrent: bool,
+        policy_rules: list[dict[str, Any]] | None = None,
+        claimed_policy_domains: set[str] | None = None,
     ) -> dict[str, Any]:
         """Build updated binConfigs/config.json in memory (validating DNS + routing cleanly)."""
         updated = json.loads(json.dumps(bin_cfg))  # deep copy
+        claimed = claimed_policy_domains or set()
+        effective_dns_tokens = [
+            t for t in desired_tokens
+            if not (
+                (p := _parse_xray_domain(t, set()))
+                and _is_domain_claimed_by_policy(p.domain, claimed)
+            )
+        ]
+
         if not isinstance(updated.get("dns"), dict):
             updated["dns"] = {}
         dns_obj = updated["dns"]
@@ -649,7 +781,8 @@ class V2RayNAdapter(VpnClientAdapter):
             dns_obj["servers"] = []
         dns_servers = dns_obj["servers"]
 
-        # FIX DNS LEAK: Strip managed/removed domains from ALL direct-dns-* servers, not only direct-dns-vbm!
+        # FIX DNS LEAK: Strip managed/removed/policy-claimed domains from ALL direct-dns-* servers!
+        all_strip_domains = tokens_to_remove | claimed
         cleaned_dns_servers: list[Any] = []
         removed_dns_tags: set[str] = set()
         for srv in dns_servers:
@@ -664,8 +797,8 @@ class V2RayNAdapter(VpnClientAdapter):
                 kept_doms = [
                     d for d in srv["domains"]
                     if not (
-                        (p := _parse_xray_domain(str(d), tokens_to_remove))
-                        and p.domain in tokens_to_remove
+                        (p := _parse_xray_domain(str(d), all_strip_domains))
+                        and (p.domain in all_strip_domains or _is_domain_claimed_by_policy(p.domain, claimed))
                     )
                 ]
                 if not kept_doms:
@@ -675,7 +808,7 @@ class V2RayNAdapter(VpnClientAdapter):
                 srv["domains"] = kept_doms
             cleaned_dns_servers.append(srv)
 
-        if desired_tokens:
+        if effective_dns_tokens:
             direct_dns_addr = "119.29.29.29"
             gui_cfg = self._read_gui_config()
             if gui_cfg and isinstance(gui_cfg.get("SimpleDNSItem"), dict):
@@ -684,12 +817,24 @@ class V2RayNAdapter(VpnClientAdapter):
                 1 if cleaned_dns_servers else 0,
                 {
                     "address": direct_dns_addr,
-                    "domains": desired_tokens,
+                    "domains": effective_dns_tokens,
                     "skipFallback": True,
                     "tag": MANAGED_DNS_TAG,
                 },
             )
         dns_obj["servers"] = cleaned_dns_servers
+
+        # Determine which outboundTags actually exist in binConfigs/config.json to avoid dangling refs
+        existing_outbound_tags = {
+            str(o.get("tag") or "")
+            for o in (updated.get("outbounds") or [])
+            if isinstance(o, dict) and o.get("tag")
+        }
+        known_policy_tags = {
+            str(pr.get("OutboundTag") or "")
+            for pr in (policy_rules or [])
+            if pr.get("OutboundTag")
+        }
 
         # Update routing rules cleanly without deleting combined ip/port/process rules
         if not isinstance(updated.get("routing"), dict):
@@ -701,6 +846,14 @@ class V2RayNAdapter(VpnClientAdapter):
         dns_rule_updated = False
         for r in r_rules:
             r_copy = dict(r)
+            # Remove previously injected managed policy rules (tagged by ruleTag prefix)
+            r_tag = str(r_copy.get("ruleTag") or "")
+            if r_tag.startswith(MANAGED_POLICY_ID_PREFIX):
+                continue
+            if r_copy.get("outboundTag") in known_policy_tags and not r_copy.get("inboundTag"):
+                # Clean stale duplicate if exact tag matches one of our active policies
+                if r_copy.get("ruleTag") == MANAGED_POLICY_REMARK_PREFIX:
+                    continue
             if r_copy.get("outboundTag") == "direct" and not r_copy.get("inboundTag"):
                 # Clean managed domains
                 if isinstance(r_copy.get("domain"), list):
@@ -743,7 +896,7 @@ class V2RayNAdapter(VpnClientAdapter):
                     t for t in r_copy["inboundTag"]
                     if t not in removed_dns_tags and t not in (MANAGED_DNS_TAG, "direct-dns-sbu")
                 ]
-                if desired_tokens and MANAGED_DNS_TAG not in new_tags:
+                if effective_dns_tokens and MANAGED_DNS_TAG not in new_tags:
                     new_tags.append(MANAGED_DNS_TAG)
                     dns_rule_updated = True
                 if not new_tags:
@@ -758,8 +911,18 @@ class V2RayNAdapter(VpnClientAdapter):
                     return idx
             return len(rules)
 
+        def _udp443_block_idx(rules: list[dict[str, Any]]) -> int:
+            for idx, r in enumerate(rules):
+                if (
+                    r.get("outboundTag") == "block"
+                    and str(r.get("port")) == "443"
+                    and str(r.get("network")).lower() == "udp"
+                ):
+                    return idx
+            return _proxy_idx(rules)
+
         # Ensure Xray routes our direct-dns-vbm queries directly even if template lacked an inboundTag rule
-        if desired_tokens and not dns_rule_updated:
+        if effective_dns_tokens and not dns_rule_updated:
             new_r_rules.insert(
                 0,
                 {
@@ -769,17 +932,33 @@ class V2RayNAdapter(VpnClientAdapter):
                 },
             )
 
+        # Insert Multi-Outbound Policy process rules BEFORE udp:443 block and BEFORE direct download apps
+        live_proc_policies = [
+            pr for pr in (policy_rules or [])
+            if pr.get("Process") and str(pr.get("OutboundTag") or "") in existing_outbound_tags
+        ]
+        live_dom_policies = [
+            pr for pr in (policy_rules or [])
+            if pr.get("Domain") and str(pr.get("OutboundTag") or "") in existing_outbound_tags
+        ]
+
+        if live_proc_policies:
+            proc_pol_ins = _udp443_block_idx(new_r_rules)
+            for pr in reversed(live_proc_policies):
+                new_r_rules.insert(
+                    proc_pol_ins,
+                    {
+                        "type": "field",
+                        "ruleTag": str(pr.get("Id") or ""),
+                        "outboundTag": str(pr["OutboundTag"]),
+                        "network": str(pr.get("Network") or "tcp,udp"),
+                        "process": list(pr["Process"]),
+                    },
+                )
+
         # Insert download-manager process rule (TCP + UDP) BEFORE port 443 UDP block so direct QUIC also works
         if desired_process_tokens:
-            proc_ins = _proxy_idx(new_r_rules)
-            for idx, r in enumerate(new_r_rules):
-                if (
-                    r.get("outboundTag") == "block"
-                    and str(r.get("port")) == "443"
-                    and str(r.get("network")).lower() == "udp"
-                ):
-                    proc_ins = idx
-                    break
+            proc_ins = _udp443_block_idx(new_r_rules)
             new_r_rules.insert(
                 proc_ins,
                 {
@@ -800,13 +979,27 @@ class V2RayNAdapter(VpnClientAdapter):
                 },
             )
 
-        if desired_tokens:
+        # Insert Multi-Outbound Policy domain rules BEFORE direct bypass rules (deterministic precedence)
+        if live_dom_policies:
+            dom_pol_ins = _proxy_idx(new_r_rules)
+            for pr in reversed(live_dom_policies):
+                new_r_rules.insert(
+                    dom_pol_ins,
+                    {
+                        "type": "field",
+                        "ruleTag": str(pr.get("Id") or ""),
+                        "outboundTag": str(pr["OutboundTag"]),
+                        "domain": list(pr["Domain"]),
+                    },
+                )
+
+        if effective_dns_tokens:
             new_r_rules.insert(
                 _proxy_idx(new_r_rules),
                 {
                     "type": "field",
                     "outboundTag": "direct",
-                    "domain": desired_tokens,
+                    "domain": effective_dns_tokens,
                 },
             )
 
@@ -821,6 +1014,7 @@ class V2RayNAdapter(VpnClientAdapter):
         previously_managed_apps: set[str] | None = None,
         route_bittorrent_direct: bool = False,
         previously_managed_bittorrent: bool = False,
+        routing_policies: list[RoutingPolicy] | None = None,
     ) -> ClientSyncResult:
         if not self.db_path or not self.db_path.exists():
             return ClientSyncResult(
@@ -855,6 +1049,60 @@ class V2RayNAdapter(VpnClientAdapter):
             a.exe_name.lower() for a in desired_apps
         }
 
+        # Step 0: Resolve Multi-Outbound RoutingPolicies safely (no secrets, no dangling refs)
+        warnings: list[str] = []
+        policy_rules_for_db: list[dict[str, Any]] = []
+        claimed_policy_domains: set[str] = set()
+        if routing_policies:
+            profiles = self.list_available_profiles()
+            for pol in routing_policies:
+                if not pol.enabled or pol.target_client not in ("both", self.client_id):
+                    continue
+                st, detail = self.evaluate_policy_status(pol, profiles)
+                if st == "missing":
+                    warnings.append(f"سیاست «{pol.name}» رد شد: {detail}")
+                    continue
+                if st == "duplicate":
+                    if self.strict_own_process_only:
+                        warnings.append(
+                            f"سیاست «{pol.name}» در {self.display_name} رد شد: {detail} "
+                            f"({self.display_name} نام تکراری Remarks را قبول نمی‌کند)."
+                        )
+                        continue
+                    warnings.append(
+                        f"هشدار سیاست «{pol.name}»: {detail} "
+                        f"({self.display_name} ممکن است اولین سرور هم‌نام را انتخاب کند)."
+                    )
+                if pol.match_type == "domain":
+                    pol_dom_tokens = [f"domain:{t}" for t in pol.targets]
+                    claimed_policy_domains.update(t.strip().lower() for t in pol.targets)
+                    policy_rules_for_db.append(
+                        {
+                            "Id": _policy_rule_id(pol.id),
+                            "OutboundTag": pol.outbound_remark,
+                            "Domain": pol_dom_tokens,
+                            "Enabled": True,
+                            "Remarks": f"{MANAGED_POLICY_REMARK_PREFIX} {pol.name}",
+                        }
+                    )
+                else:
+                    policy_rules_for_db.append(
+                        {
+                            "Id": _policy_rule_id(pol.id),
+                            "OutboundTag": pol.outbound_remark,
+                            "Network": pol.network or "tcp,udp",
+                            "Process": list(pol.targets),
+                            "Enabled": True,
+                            "Remarks": f"{MANAGED_POLICY_REMARK_PREFIX} {pol.name}",
+                        }
+                    )
+
+        effective_direct_rules = [
+            r for r in enabled_rules
+            if not _is_domain_claimed_by_policy(r.domain, claimed_policy_domains)
+        ]
+        effective_direct_tokens = [_rule_token(r) for r in effective_direct_rules]
+
         # Step 1: Build & validate binConfigs/config.json FIRST before committing guiNDB.db!
         orig_bin_cfg: dict[str, Any] | None = None
         validated_bin_cfg: dict[str, Any] | None = None
@@ -875,6 +1123,8 @@ class V2RayNAdapter(VpnClientAdapter):
                 apps_to_remove=apps_to_remove,
                 route_bittorrent_direct=route_bittorrent_direct,
                 previously_managed_bittorrent=previously_managed_bittorrent,
+                policy_rules=policy_rules_for_db,
+                claimed_policy_domains=claimed_policy_domains,
             )
             if self._canonical_json(validated_bin_cfg) != self._canonical_json(orig_bin_cfg):
                 ok_test, err_test = self.validate_xray_config(validated_bin_cfg)
@@ -892,6 +1142,7 @@ class V2RayNAdapter(VpnClientAdapter):
             if (
                 rule.get("Id") in (MANAGED_RULE_ID, MANAGED_DOWNLOAD_APPS_RULE_ID, MANAGED_BITTORRENT_RULE_ID)
                 or rule.get("Remarks") in MANAGED_RULE_REMARKS
+                or _is_managed_policy_rule(rule)
             ):
                 continue
             r_copy = dict(rule)
@@ -933,16 +1184,26 @@ class V2RayNAdapter(VpnClientAdapter):
                     return idx
             return len(items)
 
-        if desired_process_tokens:
-            proc_idx = _catchall_idx(cleaned_rules)
-            for idx, r in enumerate(cleaned_rules):
+        def _udp_block_idx(items: list[dict[str, Any]]) -> int:
+            for idx, r in enumerate(items):
                 if (
                     r.get("OutboundTag") == "block"
                     and str(r.get("Port")) == "443"
                     and str(r.get("Network")).lower() == "udp"
                 ):
-                    proc_idx = idx
-                    break
+                    return idx
+            return _catchall_idx(items)
+
+        proc_policies_db = [pr for pr in policy_rules_for_db if pr.get("Process")]
+        dom_policies_db = [pr for pr in policy_rules_for_db if pr.get("Domain")]
+
+        if proc_policies_db:
+            pol_proc_idx = _udp_block_idx(cleaned_rules)
+            for pr in reversed(proc_policies_db):
+                cleaned_rules.insert(pol_proc_idx, pr)
+
+        if desired_process_tokens:
+            proc_idx = _udp_block_idx(cleaned_rules)
             cleaned_rules.insert(
                 proc_idx,
                 {
@@ -967,13 +1228,18 @@ class V2RayNAdapter(VpnClientAdapter):
                 },
             )
 
-        if desired_tokens:
+        if dom_policies_db:
+            pol_dom_idx = _catchall_idx(cleaned_rules)
+            for pr in reversed(dom_policies_db):
+                cleaned_rules.insert(pol_dom_idx, pr)
+
+        if effective_direct_tokens:
             cleaned_rules.insert(
                 _catchall_idx(cleaned_rules),
                 {
                     "Id": MANAGED_RULE_ID,
                     "OutboundTag": "direct",
-                    "Domain": desired_tokens,
+                    "Domain": effective_direct_tokens,
                     "Enabled": True,
                     "Remarks": "VPNBypassManager Direct",
                 },
@@ -987,7 +1253,6 @@ class V2RayNAdapter(VpnClientAdapter):
             and self._canonical_json(validated_bin_cfg) != self._canonical_json(orig_bin_cfg)
         )
         modified_files: list[str] = []
-        warnings: list[str] = []
 
         if db_changed:
             conn: sqlite3.Connection | None = None
@@ -1022,17 +1287,18 @@ class V2RayNAdapter(VpnClientAdapter):
                 )
             modified_files.append(str(self.bin_config_path))
 
-        # Warn honestly if TUN mode is off while download process rules are active
+        # Warn honestly if TUN mode is off while process rules are active
         gui_cfg = self._read_gui_config()
         tun_on = bool(gui_cfg.get("TunModeItem", {}).get("EnableTun", False)) if gui_cfg else False
-        if desired_apps and not tun_on:
+        if (desired_apps or proc_policies_db) and not tun_on:
             warnings.append(
-                f"حالت TUN در {self.display_name} غیرفعال است؛ قوانین فرآیندی دانلود منیجرها (TCP/UDP) فقط در حالت TUN عمل می‌کنند."
+                f"حالت TUN در {self.display_name} غیرفعال است؛ قوانین فرآیندی (TCP/UDP) فقط در حالت TUN عمل می‌کنند."
             )
 
         # Protect in-memory guiNConfig.json when client is actively running!
         v2_running, core_running, elevated = self._is_running_info()
         restart_required = False
+        proxy_clean_domains = tokens_to_remove | claimed_policy_domains
         if not db_changed and not bin_changed:
             if v2_running:
                 restart_required = self._is_core_still_dirty()
@@ -1043,7 +1309,7 @@ class V2RayNAdapter(VpnClientAdapter):
                 )
             else:
                 self._dirty_core_snapshot = None
-                gui_changed = self._update_system_proxy_exceptions(enabled_rules, tokens_to_remove)
+                gui_changed = self._update_system_proxy_exceptions(effective_direct_rules, proxy_clean_domains)
                 if gui_changed and self.gui_config_path and self.gui_config_path.exists():
                     modified_files.append(str(self.gui_config_path))
                 msg = f"تنظیمات {self.display_name} از قبل همگام بود؛ نیازی به تغییر نیست."
@@ -1064,16 +1330,17 @@ class V2RayNAdapter(VpnClientAdapter):
                 msg = f"تغییرات در پروفایل فعال ({row_remarks}) ذخیره شدند؛ در اتصال بعدی هسته اعمال می‌شوند."
         else:
             self._dirty_core_snapshot = None
-            gui_changed = self._update_system_proxy_exceptions(enabled_rules, tokens_to_remove)
+            gui_changed = self._update_system_proxy_exceptions(effective_direct_rules, proxy_clean_domains)
             if gui_changed and self.gui_config_path and self.gui_config_path.exists():
                 modified_files.append(str(self.gui_config_path))
             msg = f"قوانین در پروفایل فعال ({row_remarks}) و SystemProxyExceptions ذخیره شدند."
 
         logger.info(
-            "%s synced %d domain rules, %d download apps, bt_direct=%s (db_changed=%s, bin_changed=%s, running=%s, restart_required=%s)",
+            "%s synced %d domain rules, %d download apps, %d policies, bt_direct=%s (db_changed=%s, bin_changed=%s, running=%s, restart_required=%s)",
             self.display_name,
-            len(enabled_rules),
+            len(effective_direct_rules),
             len(desired_apps),
+            len(policy_rules_for_db),
             route_bittorrent_direct,
             db_changed,
             bin_changed,

@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Callable
+
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QFont, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QButtonGroup,
     QCheckBox,
     QComboBox,
     QFileDialog,
@@ -17,13 +20,20 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from vpn_bypass_manager.core.models import DomainRule, DomainVerifyResult, VerificationStage
+from vpn_bypass_manager.core.models import (
+    DomainRule,
+    DomainVerifyResult,
+    ProfileSummary,
+    RoutingPolicy,
+    VerificationStage,
+)
 from vpn_bypass_manager.core.registry import DomainRegistry
 from vpn_bypass_manager.core.validator import normalize_and_validate_domain
 from vpn_bypass_manager.ui import fa_num, stage_label_fa
@@ -41,32 +51,37 @@ from vpn_bypass_manager.ui.widgets.motion import ToggleSwitch
 from vpn_bypass_manager.ui.widgets.dialogs import (
     BatchAddDialog,
     DomainEditDialog,
+    PolicyDialog,
     VerifyResultsDialog,
 )
 
 
 class DomainsPage(QWidget):
-    """Primary workspace for managing domain bypass rules."""
+    """Primary workspace for managing direct domain bypass rules & multi-outbound policies."""
 
-    rules_changed = Signal(str, object)   # (operation_label, pre_registry_snapshot)
+    rules_changed = Signal(str, object)      # (operation_label, pre_registry_snapshot)
+    policies_changed = Signal(str, object)   # (operation_label, pre_registry_snapshot)
     sync_requested = Signal()
-    verify_domain_requested = Signal(str)   # emits rule_id
+    verify_domain_requested = Signal(str)    # emits rule_id
     verify_all_requested = Signal()
-    toast_requested = Signal(str, str)  # (message, kind)
+    toast_requested = Signal(str, str)       # (message, kind)
 
     def __init__(self, registry: DomainRegistry, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.registry = registry
         self._verify_cache: dict[str, list[DomainVerifyResult]] = {}
         self._row_rule_ids: list[str] = []
+        self._row_policy_ids: list[str] = []
+        self._profiles_provider: Callable[[], dict[str, list[ProfileSummary]]] | None = None
+        self._profiles_cache: dict[str, list[ProfileSummary]] | None = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(28, 20, 28, 18)
-        root.setSpacing(14)
+        root.setSpacing(12)
 
         hdr = PageHeader(
             "قوانین دامنه",
-            "دامنه‌های فعال این فهرست همیشه بدون عبور از تونل VPN و از طریق اینترنت مستقیم باز می‌شوند.",
+            "مدیریت استثناهای مستقیم (بدون VPN) و سیاست‌های مسیریابی چندخروجی (v2rayN / PattN).",
         )
         self.btn_verify_all = QPushButton("بررسی مسیر همه")
         self.btn_verify_all.setToolTip("اجرای بررسی سه‌مرحله‌ای روی همه دامنه‌های فعال")
@@ -78,6 +93,38 @@ class DomainsPage(QWidget):
         hdr.add_action(self.btn_verify_all)
         hdr.add_action(self.btn_sync_all)
         root.addWidget(hdr)
+
+        # Minimalist Segmented Switcher (keeps sidebar cleanly at 7 items)
+        seg_row = QHBoxLayout()
+        seg_row.setContentsMargins(0, 0, 0, 0)
+        seg_bar = QFrame()
+        seg_bar.setObjectName("SegmentedBar")
+        seg_lay = QHBoxLayout(seg_bar)
+        seg_lay.setContentsMargins(3, 3, 3, 3)
+        seg_lay.setSpacing(3)
+
+        self.seg_group = QButtonGroup(self)
+        self.seg_group.setExclusive(True)
+        self.btn_seg_direct = QPushButton("استثنای مستقیم")
+        self.btn_seg_direct.setObjectName("SegBtn")
+        self.btn_seg_direct.setCheckable(True)
+        self.btn_seg_direct.setChecked(True)
+        self.btn_seg_policies = QPushButton("مسیریابی چندخروجی")
+        self.btn_seg_policies.setObjectName("SegBtn")
+        self.btn_seg_policies.setCheckable(True)
+        self.seg_group.addButton(self.btn_seg_direct, 0)
+        self.seg_group.addButton(self.btn_seg_policies, 1)
+        seg_lay.addWidget(self.btn_seg_direct)
+        seg_lay.addWidget(self.btn_seg_policies)
+        seg_row.addWidget(seg_bar)
+        seg_row.addStretch()
+        root.addLayout(seg_row)
+
+        self.mode_stack = QStackedWidget()
+        direct_widget = QWidget()
+        d_lay = QVBoxLayout(direct_widget)
+        d_lay.setContentsMargins(0, 0, 0, 0)
+        d_lay.setSpacing(12)
 
         # Quick-Add Bar
         quick_panel = QFrame()
@@ -119,7 +166,7 @@ class DomainsPage(QWidget):
         self.quick_error = make_rtl_label("", "ErrorText", word_wrap=True)
         self.quick_error.hide()
         qp_lay.addWidget(self.quick_error)
-        root.addWidget(quick_panel)
+        d_lay.addWidget(quick_panel)
 
         # Toolbar: Search, Filter, Batch/Import/Export
         tools = QHBoxLayout()
@@ -153,7 +200,7 @@ class DomainsPage(QWidget):
         tools.addWidget(btn_batch)
         tools.addWidget(btn_import)
         tools.addWidget(btn_export)
-        root.addLayout(tools)
+        d_lay.addLayout(tools)
 
         # Rules Table
         self.table = QTableWidget(0, 6)
@@ -186,20 +233,109 @@ class DomainsPage(QWidget):
         self.table.setColumnWidth(3, 155)
         self.table.setColumnWidth(4, 180)
         self.table.setColumnWidth(5, 224)
-        root.addWidget(self.table, 1)
+        d_lay.addWidget(self.table, 1)
 
         self.empty_state = EmptyState(
             "قانون دامنه‌ای برای نمایش وجود ندارد",
             "از کادر افزودن سریع در بالا برای اضافه کردن دامنه استفاده کنید یا عبارت جست‌وجو/فیلتر را پاک کنید.",
         )
         self.empty_state.hide()
-        root.addWidget(self.empty_state)
+        d_lay.addWidget(self.empty_state)
 
         self.footer_lbl = make_rtl_label("", "Muted")
-        root.addWidget(self.footer_lbl)
+        d_lay.addWidget(self.footer_lbl)
+
+        # ── Segment 1: Multi-Outbound Routing Policies ──────────────────────
+        policies_widget = QWidget()
+        p_lay = QVBoxLayout(policies_widget)
+        p_lay.setContentsMargins(0, 0, 0, 0)
+        p_lay.setSpacing(12)
+
+        info_box = QFrame()
+        info_box.setObjectName("InfoBanner")
+        ib_lay = QVBoxLayout(info_box)
+        ib_lay.setContentsMargins(14, 9, 14, 9)
+        ib_lbl = make_rtl_label(
+            "سیاست‌های فعال این بخش مقدم بر «استثنای مستقیم» هستند و ترافیک انتخابی را به سرور دوم (Remarks) در v2rayN / PattN می‌فرستند. "
+            "فقط نام سرور ارجاع می‌شود و هیچ رمز یا نشانی سروری ذخیره نمی‌شود. (Arman VPN چندخروجی ندارد.)",
+            "InfoText",
+            word_wrap=True,
+        )
+        ib_lay.addWidget(ib_lbl)
+        p_lay.addWidget(info_box)
+
+        p_tools = QHBoxLayout()
+        p_tools.setSpacing(8)
+        self.policy_search = QLineEdit()
+        self.policy_search.setPlaceholderText("جست‌وجو در نام سیاست، مقصد یا سرور خروجی…")
+        self.policy_search.setClearButtonEnabled(True)
+        self.policy_search.textChanged.connect(lambda _t: self.refresh_policies())
+        self.btn_refresh_profiles = QPushButton("بروزرسانی فهرست سرورها")
+        self.btn_refresh_profiles.clicked.connect(self._on_refresh_profiles)
+        self.btn_add_policy = QPushButton("افزودن سیاست")
+        self.btn_add_policy.setObjectName("PrimaryButton")
+        self.btn_add_policy.clicked.connect(self._on_add_policy)
+        p_tools.addWidget(self.policy_search, 2)
+        p_tools.addStretch()
+        p_tools.addWidget(self.btn_refresh_profiles)
+        p_tools.addWidget(self.btn_add_policy)
+        p_lay.addLayout(p_tools)
+
+        self.policy_table = QTableWidget(0, 8)
+        set_table_headers(self.policy_table, [
+            ("فعال", Qt.AlignmentFlag.AlignCenter),
+            ("نام سیاست", Qt.AlignmentFlag.AlignRight),
+            ("نوع", Qt.AlignmentFlag.AlignCenter),
+            ("مقاصد", Qt.AlignmentFlag.AlignLeft),
+            ("کلاینت", Qt.AlignmentFlag.AlignCenter),
+            ("سرور خروجی", Qt.AlignmentFlag.AlignRight),
+            ("وضعیت", Qt.AlignmentFlag.AlignCenter),
+            ("عملیات", Qt.AlignmentFlag.AlignCenter),
+        ])
+        self.policy_table.setAlternatingRowColors(True)
+        self.policy_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.policy_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.policy_table.verticalHeader().setVisible(False)
+        self.policy_table.verticalHeader().setDefaultSectionSize(44)
+        self.policy_table.setShowGrid(False)
+        self.policy_table.cellDoubleClicked.connect(self._on_policy_double_clicked)
+
+        phh = self.policy_table.horizontalHeader()
+        phh.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        phh.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+        phh.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        phh.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        phh.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        phh.setSectionResizeMode(5, QHeaderView.ResizeMode.Interactive)
+        phh.setSectionResizeMode(6, QHeaderView.ResizeMode.Fixed)
+        phh.setSectionResizeMode(7, QHeaderView.ResizeMode.Fixed)
+        self.policy_table.setColumnWidth(0, 60)
+        self.policy_table.setColumnWidth(1, 140)
+        self.policy_table.setColumnWidth(2, 72)
+        self.policy_table.setColumnWidth(4, 88)
+        self.policy_table.setColumnWidth(5, 160)
+        self.policy_table.setColumnWidth(6, 134)
+        self.policy_table.setColumnWidth(7, 162)
+        p_lay.addWidget(self.policy_table, 1)
+
+        self.policy_empty = EmptyState(
+            "هنوز سیاست چندخروجی تعریف نشده است",
+            "با زدن «افزودن سیاست» می‌توانید دامنه یا برنامه خاصی را به یک سرور جداگانه در v2rayN یا PattN هدایت کنید.",
+        )
+        self.policy_empty.hide()
+        p_lay.addWidget(self.policy_empty)
+
+        self.policy_footer_lbl = make_rtl_label("", "Muted")
+        p_lay.addWidget(self.policy_footer_lbl)
+
+        self.mode_stack.addWidget(direct_widget)
+        self.mode_stack.addWidget(policies_widget)
+        root.addWidget(self.mode_stack, 1)
+
+        self.seg_group.idClicked.connect(self._on_segment_changed)
 
         # Keyboard shortcuts
-        QShortcut(QKeySequence("Ctrl+F"), self, activated=self.search_edit.setFocus)
+        QShortcut(QKeySequence("Ctrl+F"), self, activated=self._focus_active_search)
 
     def set_verify_results(self, results: dict[str, list[DomainVerifyResult]]) -> None:
         self._verify_cache.update(results)
@@ -340,6 +476,8 @@ class DomainsPage(QWidget):
         self.footer_lbl.setText(
             f"مجموع: {fa_num(total)} دامنه   |   فعال: {fa_num(enabled)}   |   نمایش‌داده‌شده: {fa_num(len(filtered))}"
         )
+        if self.mode_stack.currentIndex() == 1:
+            self.refresh_policies()
 
     def _on_cell_double_clicked(self, row: int, column: int) -> None:
         # Power-user shortcut: double-click anywhere on the row (except toggle/actions) opens edit.
@@ -494,3 +632,276 @@ class DomainsPage(QWidget):
     def show_verify_dialog(self, domain: str, results: list[DomainVerifyResult]) -> None:
         dlg = VerifyResultsDialog(domain, results, self)
         dlg.exec()
+
+    # ── Multi-Outbound Routing Policies Segment ────────────────────────────
+
+    def set_policy_profiles_provider(
+        self, provider: Callable[[], dict[str, list[ProfileSummary]]]
+    ) -> None:
+        self._profiles_provider = provider
+        self._profiles_cache = None
+
+    def show_segment(self, idx: int) -> None:
+        btn = self.seg_group.button(idx)
+        if btn is not None:
+            btn.setChecked(True)
+        self._on_segment_changed(idx)
+
+    def _focus_active_search(self) -> None:
+        if self.mode_stack.currentIndex() == 1:
+            self.policy_search.setFocus()
+        else:
+            self.search_edit.setFocus()
+
+    def _on_segment_changed(self, idx: int) -> None:
+        self.mode_stack.setCurrentIndex(idx)
+        self.btn_verify_all.setVisible(idx == 0)
+        if idx == 1:
+            if self._profiles_cache is None:
+                self._load_profiles()
+            self.refresh_policies()
+
+    def _load_profiles(self) -> dict[str, list[ProfileSummary]]:
+        if self._profiles_provider is not None:
+            try:
+                self._profiles_cache = self._profiles_provider()
+            except Exception:
+                self._profiles_cache = {}
+        elif self._profiles_cache is None:
+            self._profiles_cache = {}
+        return self._profiles_cache
+
+    def _on_refresh_profiles(self) -> None:
+        self._load_profiles()
+        self.refresh_policies()
+        self.toast_requested.emit("فهرست سرورهای v2rayN و PattN بروزرسانی شد.", "info")
+
+    def _policy_status_badge(
+        self, pol: RoutingPolicy, profiles_by_client: dict[str, list[ProfileSummary]]
+    ) -> tuple[str, str, str]:
+        """Return (label, badge_kind, tooltip)."""
+        if not pol.enabled:
+            return ("غیرفعال", "neutral", "این سیاست غیرفعال است و اعمال نمی‌شود.")
+        clients = ("v2rayn", "pattn") if pol.target_client == "both" else (pol.target_client,)
+        issues: list[str] = []
+        ok_any = False
+        has_dup_pattn = False
+        has_dup_v2 = False
+        for cid in clients:
+            profs = profiles_by_client.get(cid, [])
+            if not profs and not profiles_by_client:
+                continue
+            matches = [p for p in profs if p.remarks == pol.outbound_remark]
+            dup_cnt = max(len(matches), max((m.duplicate_count for m in matches), default=1))
+            cname = "v2rayN" if cid == "v2rayn" else "PattN"
+            if not matches:
+                issues.append(f"سرور «{pol.outbound_remark}» در {cname} یافت نشد.")
+            elif dup_cnt > 1:
+                if cid == "pattn":
+                    has_dup_pattn = True
+                    issues.append(f"نام «{pol.outbound_remark}» در PattN {fa_num(dup_cnt)} بار تکراری است و رد می‌شود.")
+                else:
+                    has_dup_v2 = True
+                    ok_any = True
+                    issues.append(f"نام «{pol.outbound_remark}» در v2rayN {fa_num(dup_cnt)} بار تکراری است.")
+            else:
+                ok_any = True
+
+        overlaps = self.registry.find_policy_direct_overlaps(pol)
+        if overlaps:
+            issues.append(
+                f"هم‌پوشانی با استثنای مستقیم ({', '.join(overlaps[:4])}): اولویت با این سیاست است."
+            )
+
+        if has_dup_pattn:
+            return ("نام تکراری", "err", "\n".join(issues))
+        if not ok_any and issues:
+            return ("سرور یافت نشد", "warn", "\n".join(issues))
+        if has_dup_v2:
+            return ("آماده (تکراری)", "warn", "\n".join(issues))
+        if overlaps:
+            return ("فعال • هم‌پوشانی", "warn", "\n".join(issues))
+        if issues:
+            return ("فعال (جزئی)", "info", "\n".join(issues))
+        return ("فعال", "ok", f"مسیریابی از طریق «{pol.outbound_remark}»")
+
+    def refresh_policies(self) -> None:
+        profiles = self._profiles_cache if self._profiles_cache is not None else {}
+        query = self.policy_search.text().strip().lower()
+        filtered: list[RoutingPolicy] = []
+        for pol in self.registry.routing_policies:
+            if query:
+                blob = f"{pol.name} {pol.outbound_remark} {' '.join(pol.targets)}".lower()
+                if query not in blob:
+                    continue
+            filtered.append(pol)
+
+        has_rows = bool(filtered)
+        self.policy_table.setVisible(has_rows)
+        self.policy_empty.setVisible(not has_rows)
+
+        mono_font = QFont("Cascadia Mono", 10)
+        mono_font.setStyleHint(QFont.StyleHint.Monospace)
+        client_labels = {"both": "هر دو", "v2rayn": "v2rayN", "pattn": "PattN"}
+        overlap_total = 0
+
+        self.policy_table.setUpdatesEnabled(False)
+        try:
+            clear_table_clean(self.policy_table)
+            self.policy_table.setRowCount(len(filtered))
+            self._row_policy_ids = [p.id for p in filtered]
+            for row_idx, pol in enumerate(filtered):
+                if pol.enabled and self.registry.find_policy_direct_overlaps(pol):
+                    overlap_total += 1
+                chk_wrap = QWidget()
+                cl = QHBoxLayout(chk_wrap)
+                cl.setContentsMargins(0, 0, 0, 0)
+                cl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                chk = ToggleSwitch(checked=pol.enabled)
+                chk.setAccessibleName(f"فعال بودن سیاست {pol.name}")
+                chk.toggled.connect(lambda checked, pid=pol.id: self._on_toggle_policy(pid, checked))
+                cl.addWidget(chk)
+                self.policy_table.setCellWidget(row_idx, 0, chk_wrap)
+
+                name_item = QTableWidgetItem(pol.name)
+                name_item.setTextAlignment(ABS_RIGHT)
+                name_item.setToolTip(pol.name)
+                self.policy_table.setItem(row_idx, 1, name_item)
+
+                type_txt = "دامنه" if pol.match_type == "domain" else "برنامه"
+                type_item = QTableWidgetItem(type_txt)
+                type_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.policy_table.setItem(row_idx, 2, type_item)
+
+                t_preview = ", ".join(pol.targets[:3]) + (" …" if len(pol.targets) > 3 else "")
+                t_item = QTableWidgetItem(t_preview)
+                t_item.setFont(mono_font)
+                t_item.setTextAlignment(ABS_LEFT)
+                t_item.setToolTip("\n".join(pol.targets))
+                self.policy_table.setItem(row_idx, 3, t_item)
+
+                c_item = QTableWidgetItem(client_labels.get(pol.target_client, pol.target_client))
+                c_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.policy_table.setItem(row_idx, 4, c_item)
+
+                out_item = QTableWidgetItem(pol.outbound_remark)
+                out_item.setTextAlignment(ABS_RIGHT)
+                out_item.setToolTip(pol.outbound_remark)
+                self.policy_table.setItem(row_idx, 5, out_item)
+
+                badge_wrap = QWidget()
+                bl = QHBoxLayout(badge_wrap)
+                bl.setContentsMargins(6, 0, 6, 0)
+                bl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                st_txt, st_lvl, st_tip = self._policy_status_badge(pol, profiles)
+                bl.addWidget(make_badge(st_txt, st_lvl, tooltip=st_tip))
+                self.policy_table.setCellWidget(row_idx, 6, badge_wrap)
+
+                act_wrap = QWidget()
+                al = QHBoxLayout(act_wrap)
+                al.setContentsMargins(6, 2, 6, 2)
+                al.setSpacing(6)
+                btn_edit = QPushButton("ویرایش")
+                btn_edit.setProperty("compact", True)
+                btn_edit.setMinimumWidth(62)
+                btn_edit.clicked.connect(lambda _c=False, pid=pol.id: self._on_edit_policy(pid))
+                btn_del = QPushButton("حذف")
+                btn_del.setObjectName("DangerButton")
+                btn_del.setProperty("compact", True)
+                btn_del.setMinimumWidth(52)
+                btn_del.clicked.connect(lambda _c=False, pid=pol.id: self._on_delete_policy(pid))
+                al.addWidget(btn_edit)
+                al.addWidget(btn_del)
+                self.policy_table.setCellWidget(row_idx, 7, act_wrap)
+        finally:
+            self.policy_table.setUpdatesEnabled(True)
+
+        total = len(self.registry.routing_policies)
+        enabled = len(self.registry.enabled_policies())
+        footer = f"مجموع: {fa_num(total)} سیاست   |   فعال: {fa_num(enabled)}"
+        if overlap_total:
+            footer += f"   |   هم‌پوشانی با مستقیم: {fa_num(overlap_total)} (اولویت با سیاست چندخروجی)"
+        self.policy_footer_lbl.setText(footer)
+
+    def _on_policy_double_clicked(self, row: int, column: int) -> None:
+        if column in (0, 7):
+            return
+        if 0 <= row < len(self._row_policy_ids):
+            self._on_edit_policy(self._row_policy_ids[row])
+
+    def _on_add_policy(self) -> None:
+        profiles = self._load_profiles()
+        dlg = PolicyDialog(self.registry, profiles, parent=self)
+        if dlg.exec() != PolicyDialog.DialogCode.Accepted:
+            return
+        name, mtype, targets, remark, tclient, enabled = dlg.values()
+        pre_snap = self.registry.to_dict()
+        try:
+            pol = self.registry.add_policy(
+                name=name,
+                match_type=mtype,
+                targets=targets,
+                outbound_remark=remark,
+                target_client=tclient,
+                enabled=enabled,
+            )
+            self.refresh_policies()
+            self.policies_changed.emit(f"افزودن سیاست چندخروجی «{pol.name}»", pre_snap)
+            self.toast_requested.emit(f"سیاست «{pol.name}» ثبت شد.", "ok")
+        except ValueError as exc:
+            QMessageBox.warning(self, "خطا در افزودن سیاست", str(exc))
+
+    def _on_edit_policy(self, policy_id: str) -> None:
+        pol = self.registry.get_policy(policy_id)
+        if not pol:
+            return
+        profiles = self._load_profiles()
+        dlg = PolicyDialog(self.registry, profiles, parent=self, policy=pol)
+        if dlg.exec() != PolicyDialog.DialogCode.Accepted:
+            return
+        name, mtype, targets, remark, tclient, enabled = dlg.values()
+        pre_snap = self.registry.to_dict()
+        try:
+            updated = self.registry.update_policy(
+                policy_id=policy_id,
+                name=name,
+                match_type=mtype,
+                targets=targets,
+                outbound_remark=remark,
+                target_client=tclient,
+                enabled=enabled,
+            )
+            self.refresh_policies()
+            self.policies_changed.emit(f"ویرایش سیاست چندخروجی «{updated.name}»", pre_snap)
+            self.toast_requested.emit(f"سیاست «{updated.name}» بروزرسانی شد.", "ok")
+        except ValueError as exc:
+            QMessageBox.warning(self, "خطا در ویرایش سیاست", str(exc))
+
+    def _on_toggle_policy(self, policy_id: str, checked: bool | None = None) -> None:
+        pre_snap = self.registry.to_dict()
+        try:
+            pol = self.registry.toggle_policy(policy_id, enabled=checked)
+        except KeyError:
+            self.refresh_policies()
+            return
+        self.refresh_policies()
+        state_txt = "فعال‌سازی" if pol.enabled else "غیرفعال‌سازی"
+        self.policies_changed.emit(f"{state_txt} سیاست «{pol.name}»", pre_snap)
+
+    def _on_delete_policy(self, policy_id: str) -> None:
+        pol = self.registry.get_policy(policy_id)
+        if not pol:
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("حذف سیاست چندخروجی")
+        box.setText(f"سیاست «{pol.name}» حذف شود؟")
+        box.setInformativeText("پس از همگام‌سازی، این مقاصد به مسیر پیش‌فرض یا استثنای مستقیم برمی‌گردند.")
+        del_btn = box.addButton("حذف سیاست", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton("انصراف", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() != del_btn:
+            return
+        pre_snap = self.registry.to_dict()
+        self.registry.remove_policy(policy_id)
+        self.refresh_policies()
+        self.policies_changed.emit(f"حذف سیاست «{pol.name}»", pre_snap)

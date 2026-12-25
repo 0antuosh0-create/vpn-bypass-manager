@@ -170,6 +170,7 @@ class ClientDriftInfo:
     missing_apps: list[str] = field(default_factory=list)
     stale_managed_apps: list[str] = field(default_factory=list)
     bittorrent_drift: bool = False
+    policy_drift: bool = False
     needs_restart: bool = False
     elevated: bool = False
 
@@ -181,6 +182,7 @@ class ClientDriftInfo:
             or self.missing_apps
             or self.stale_managed_apps
             or self.bittorrent_drift
+            or self.policy_drift
         )
 
     @property
@@ -312,6 +314,95 @@ class OperationLogEntry:
             summary=str(data["summary"]),
             backup_id=str(data.get("backup_id", "")),
             details=str(data.get("details", "")),
+        )
+
+
+_CONFIG_TYPE_LABELS: dict[int, str] = {
+    1: "VMess",
+    2: "Custom",
+    3: "Shadowsocks",
+    4: "SOCKS",
+    5: "VLESS",
+    6: "Trojan",
+    7: "Hysteria2",
+    8: "TUIC",
+    9: "WireGuard",
+    10: "HTTP",
+    11: "AnyTLS",
+    12: "Naive",
+    13: "Outbound",
+    14: "MASQUE",
+    101: "PolicyGroup",
+    102: "ProxyChain",
+}
+
+
+@dataclass
+class ProfileSummary:
+    """Secret-free metadata for a saved profile inside v2rayN / PattN guiNDB.db."""
+
+    index_id: str
+    remarks: str
+    config_type: int = 0
+    sub_id: str = ""
+    client_id: str = ""
+    duplicate_count: int = 1
+
+    @property
+    def is_duplicate(self) -> bool:
+        return self.duplicate_count > 1
+
+    @property
+    def protocol_label(self) -> str:
+        return _CONFIG_TYPE_LABELS.get(self.config_type, f"Type {self.config_type}" if self.config_type else "—")
+
+
+@dataclass
+class RoutingPolicy:
+    """Multi-outbound routing rule directing domains or processes to a secondary VPN profile by Remarks.
+
+    Explicit precedence: an enabled RoutingPolicy takes priority over Direct bypass rules
+    (both domain bypasses and download-manager direct rules) so traffic intentionally pinned
+    to a secondary server never silently leaks Direct.
+    Never stores server addresses, UUIDs, passwords, keys, or subscription URLs.
+    """
+
+    name: str
+    match_type: str  # "domain" | "process"
+    targets: list[str]
+    outbound_remark: str
+    target_client: str = "both"  # "both" | "v2rayn" | "pattn"
+    enabled: bool = True
+    network: str = "tcp,udp"
+    id: str = field(default_factory=lambda: uuid.uuid4().hex[:10])
+    created_at: str = field(default_factory=utc_now_iso)
+    updated_at: str = field(default_factory=utc_now_iso)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "RoutingPolicy":
+        mtype = str(data.get("match_type", "domain")).lower()
+        if mtype not in ("domain", "process"):
+            mtype = "domain"
+        tclient = str(data.get("target_client", "both")).lower()
+        if tclient not in ("both", "v2rayn", "pattn"):
+            tclient = "both"
+        raw_targets = data.get("targets") or []
+        targets = [str(x).strip() for x in raw_targets if str(x).strip()] if isinstance(raw_targets, list) else []
+        now = utc_now_iso()
+        return cls(
+            id=str(data.get("id") or uuid.uuid4().hex[:10]),
+            name=str(data.get("name") or data.get("outbound_remark") or "سیاست بدون نام").strip(),
+            match_type=mtype,
+            targets=targets,
+            outbound_remark=str(data.get("outbound_remark") or "").strip(),
+            target_client=tclient,
+            enabled=bool(data.get("enabled", True)),
+            network=str(data.get("network") or "tcp,udp").strip() or "tcp,udp",
+            created_at=str(data.get("created_at") or now),
+            updated_at=str(data.get("updated_at") or now),
         )
 
 

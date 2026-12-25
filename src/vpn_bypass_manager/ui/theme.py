@@ -460,6 +460,31 @@ def build_stylesheet(theme_name: str, font_family: str = "Vazirmatn UI") -> str:
         background-color: {p['neutral_bg']};
         border-color: {p['border_strong']};
     }}
+    QFrame#SegmentedBar {{
+        background-color: {p['surface_alt']};
+        border: 1px solid {p['border']};
+        border-radius: 7px;
+    }}
+    QPushButton#SegBtn {{
+        background-color: transparent;
+        border: 1px solid transparent;
+        border-radius: 5px;
+        padding: 4px 14px;
+        min-height: 20px;
+        color: {p['muted']};
+        font-size: 12px;
+        font-weight: 500;
+    }}
+    QPushButton#SegBtn:hover {{
+        color: {p['text']};
+        background-color: transparent;
+    }}
+    QPushButton#SegBtn:checked {{
+        background-color: {p['surface']};
+        border: 1px solid {p['border_strong']};
+        color: {p['text']};
+        font-weight: 600;
+    }}
     QPushButton:focus {{
         border: 1px solid {p['focus']};
     }}

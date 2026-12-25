@@ -63,6 +63,7 @@ _NODE_HINTS_FA: dict[str, str] = {
     "physical": "کارت شبکه اصلی (Wi-Fi / Ethernet)؛ کل ترافیک (مستقیم + VPN رمزگذاری‌شده) از آن می‌گذرد.",
     "path_vpn": "مسیری که ترافیک عادی از طریق تونل رمزنگاری‌شده VPN عبور می‌کند.",
     "path_direct": "تخمین ترافیک مستقیم (فیزیکی − تونل)؛ هنگام فعال بودن چند آداپتور نامشخص گزارش می‌شود.",
+    "path_policy": "ترافیک دامنه یا برنامه‌هایی که به یک سرور VPN ثانویه (OutboundTag) در v2rayN/PattN هدایت می‌شوند.",
     "gateway": "دروازه پیش‌فرض IPv4 خوانده‌شده از جدول مسیریابی ویندوز (route print -4).",
     "dns": "سرورهای DNS فعال خوانده‌شده از ipconfig /all روی هر رابط شبکه.",
 }
@@ -367,9 +368,10 @@ class _TopologyCanvas(QWidget):
             if not items:
                 continue
             count = len(items)
-            v_gap = 14.0 if count <= 3 else 11.0
-            avail_h = max(_CARD_MIN_H * count, h - _PAD_TOP - _PAD_BOTTOM - v_gap * (count - 1))
-            node_h = max(_CARD_MIN_H, min(_CARD_MAX_H, avail_h / count))
+            v_gap = 14.0 if count <= 3 else (10.0 if count == 4 else 7.0)
+            min_card_h = _CARD_MIN_H if count <= 4 else 58.0
+            avail_h = max(min_card_h * count, h - _PAD_TOP - _PAD_BOTTOM - v_gap * (count - 1))
+            node_h = max(min_card_h, min(_CARD_MAX_H, avail_h / count))
             group_h = count * node_h + (count - 1) * v_gap
             y0 = _PAD_TOP + max(0.0, (h - _PAD_TOP - _PAD_BOTTOM - group_h) * 0.45)
             for row_idx, node in enumerate(items):
@@ -400,6 +402,17 @@ class _TopologyCanvas(QWidget):
                 c2 = QPointF(p2.x(), (p1.y() + p2.y()) * 0.5)
                 path = QPainterPath(p1)
                 path.cubicTo(c1, c2, p2)
+            elif e.source_id.startswith("client:") and e.target_id == "path:policy" and sr.center().x() > tr.center().x():
+                # Dedicated upper routing gutter — NEVER clips behind col-1 adapter cards!
+                top_gutter_y = _PAD_TOP - 8.0
+                p1 = QPointF(sr.left(), sr.top() + 12.0)
+                p2 = QPointF(tr.right(), tr.top() + 12.0)
+                r_mid_x1 = p1.x() - 12.0
+                r_mid_x2 = p2.x() + 12.0
+                path = QPainterPath(p1)
+                path.cubicTo(QPointF(r_mid_x1, p1.y()), QPointF(r_mid_x1, top_gutter_y), QPointF(r_mid_x1 - 12.0, top_gutter_y))
+                path.lineTo(QPointF(r_mid_x2 + 12.0, top_gutter_y))
+                path.cubicTo(QPointF(r_mid_x2, top_gutter_y), QPointF(r_mid_x2, p2.y()), p2)
             elif e.source_id == "policy" and e.target_id.startswith("phys:") and sr.center().x() > tr.center().x():
                 # Dedicated lower routing gutter — NEVER clips behind col-2 client cards!
                 p1 = QPointF(sr.left(), sr.bottom() - 12.0)
@@ -674,49 +687,57 @@ class _TopologyCanvas(QWidget):
                 p.setBrush(_ac(pal["accent"]))
                 p.drawRoundedRect(QRectF(rect.right() - 2.5, rect.top() + 12.0, 2.0, rect.height() - 24.0), 1.0, 1.0)
 
-            # Row 1 (top + 9, h = 19): Bare crisp icon + Title + tiny status dot
+            # Adaptive vertical rhythm keeps all 3 rows crisp even with 5 stacked cards in col 0
+            compact_card = rect.height() < 68.0
+            r1_y = rect.top() + (5.0 if compact_card else 8.0)
+            r2_y = rect.top() + (22.0 if compact_card else 29.0)
+            div_y = rect.bottom() - (20.0 if compact_card else 24.0)
+            r3_y = rect.bottom() - (17.5 if compact_card else 21.0)
+            ic_y = rect.top() + (7.0 if compact_card else 11.0)
+            dot_y = rect.top() + (14.0 if compact_card else 18.0)
+
+            # Row 1: Bare crisp icon + Title + tiny status dot
             ic_color = st_color.name() if (is_sel or n.status in ("connected", "warning")) else pal["icon_muted"]
             ic_pm = self._get_icon_pm(n.icon, ic_color, 14)
             if alpha < 0.99:
                 p.setOpacity(alpha)
-                p.drawPixmap(int(rect.right() - 26.0), int(rect.top() + 11.0), ic_pm)
+                p.drawPixmap(int(rect.right() - 26.0), int(ic_y), ic_pm)
                 p.setOpacity(1.0)
             else:
-                p.drawPixmap(int(rect.right() - 26.0), int(rect.top() + 11.0), ic_pm)
+                p.drawPixmap(int(rect.right() - 26.0), int(ic_y), ic_pm)
 
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(_ac(st_color))
-            p.drawEllipse(QPointF(rect.left() + 12.0, rect.top() + 18.0), 2.5, 2.5)
+            p.drawEllipse(QPointF(rect.left() + 12.0, dot_y), 2.5, 2.5)
 
             p.setFont(self._f_title)
             p.setPen(_ac(pal["text"]))
             p.drawText(
-                QRectF(rect.left() + 20.0, rect.top() + 8.0, rect.width() - 52.0, 20.0),
+                QRectF(rect.left() + 20.0, r1_y, rect.width() - 52.0, 18.0 if compact_card else 20.0),
                 txt.title,
                 self._opt_ltr_r if txt.is_ascii_title else self._opt_rtl_r,
             )
 
-            # Row 2 (top + 29, h = 16): Single-line muted subtitle
+            # Row 2: Single-line muted subtitle
             p.setFont(self._f_mono if txt.is_ascii_sub else self._f_sub)
             p.setPen(_ac(pal["muted"]))
             p.drawText(
-                QRectF(rect.left() + 10.0, rect.top() + 29.0, rect.width() - 20.0, 16.0),
+                QRectF(rect.left() + 10.0, r2_y, rect.width() - 20.0, 15.0 if compact_card else 16.0),
                 txt.sub,
                 self._opt_ltr_r if txt.is_ascii_sub else self._opt_rtl_r,
             )
 
             # Hairline divider separating Row 2 and Row 3
-            div_y = rect.bottom() - 24.0
             p.setPen(QPen(_ac(pal.get("hairline", pal["border"]), alpha * 0.9), 1.0))
             p.drawLine(QPointF(rect.left() + 10.0, div_y), QPointF(rect.right() - 10.0, div_y))
 
-            # Row 3 (bottom - 21, h = 16): Tabular monospace metric/rate
+            # Row 3: Tabular monospace metric/rate
             if txt.metric:
                 p.setFont(self._f_mono if txt.is_ascii_m else self._f_sub)
                 m_color = pal["warn_fg"] if n.status == "warning" else (pal["ok_fg"] if n.status == "connected" else pal["text_secondary"])
                 p.setPen(_ac(m_color))
                 p.drawText(
-                    QRectF(rect.left() + 10.0, rect.bottom() - 21.0, rect.width() - 20.0, 16.0),
+                    QRectF(rect.left() + 10.0, r3_y, rect.width() - 20.0, 14.0 if compact_card else 16.0),
                     txt.metric,
                     self._opt_ltr_l if txt.is_ascii_m else self._opt_rtl_r,
                 )
@@ -1021,6 +1042,8 @@ class NetworkTopologyView(QFrame):
             return "open_clients", "وضعیت کلاینت", node.subtitle
         if node.kind in ("policy", "path_direct"):
             return "open_domains", "قوانین دامنه", node.subtitle
+        if node.kind == "path_policy":
+            return "open_domains", "سیاست‌های خروجی", node.subtitle
         if node.kind == "download_apps":
             return "open_downloads", "مسیریابی دانلود", node.subtitle
         if node.kind in ("gateway", "dns", "tun", "physical"):

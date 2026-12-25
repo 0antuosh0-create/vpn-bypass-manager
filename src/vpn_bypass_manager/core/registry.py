@@ -24,6 +24,7 @@ from vpn_bypass_manager.core.models import (
     DownloadAppRule,
     DownloadRoutingConfig,
     OperationLogEntry,
+    RoutingPolicy,
     utc_now_iso,
 )
 from vpn_bypass_manager.core.validator import find_rule_conflict, normalize_and_validate_domain
@@ -78,6 +79,7 @@ class DomainRegistry:
         self.data_dir = data_dir or default_data_dir()
         self.registry_path = self.data_dir / "registry.json"
         self.rules: list[DomainRule] = []
+        self.routing_policies: list[RoutingPolicy] = []
         self.settings: AppSettings = AppSettings()
         self.download_routing: DownloadRoutingConfig = DownloadRoutingConfig(
             apps=build_default_download_apps()
@@ -99,6 +101,7 @@ class DomainRegistry:
         self.load_warning = ""
         if not self.registry_path.exists():
             self.rules = []
+            self.routing_policies = []
             self.settings = AppSettings()
             self.download_routing = DownloadRoutingConfig(apps=build_default_download_apps())
             self.managed_domains = {}
@@ -126,6 +129,7 @@ class DomainRegistry:
             )
             logger.error("Corrupt registry.json backed up to %s: %s", corrupt_copy, exc)
             self.rules = []
+            self.routing_policies = []
             self.settings = AppSettings()
             self.download_routing = DownloadRoutingConfig(apps=build_default_download_apps())
             self.managed_domains = {}
@@ -136,6 +140,12 @@ class DomainRegistry:
             return
 
         self.rules = [DomainRule.from_dict(r) for r in raw.get("rules", []) if isinstance(r, dict) and r.get("domain")]
+        raw_policies = raw.get("routing_policies", [])
+        self.routing_policies = [
+            RoutingPolicy.from_dict(p)
+            for p in (raw_policies if isinstance(raw_policies, list) else [])
+            if isinstance(p, dict) and p.get("outbound_remark") and p.get("targets")
+        ]
         raw_settings = raw.get("settings", {})
         self.settings = AppSettings.from_dict(raw_settings)
         self.migrated_initial = bool(raw.get("migrated_initial", False))
@@ -179,6 +189,7 @@ class DomainRegistry:
                 "settings": self.settings.to_dict(),
                 "download_routing": self.download_routing.to_dict(),
                 "rules": [r.to_dict() for r in self.rules],
+                "routing_policies": [p.to_dict() for p in self.routing_policies],
                 "managed_domains": {k: list(v) for k, v in self.managed_domains.items()},
                 "managed_download_apps": {k: list(v) for k, v in self.managed_download_apps.items()},
                 "managed_bittorrent": dict(self.managed_bittorrent),
@@ -193,6 +204,12 @@ class DomainRegistry:
         """Restore registry state from a backup snapshot dictionary."""
         with self._lock:
             self.rules = [DomainRule.from_dict(r) for r in raw.get("rules", []) if isinstance(r, dict) and r.get("domain")]
+            if "routing_policies" in raw and isinstance(raw.get("routing_policies"), list):
+                self.routing_policies = [
+                    RoutingPolicy.from_dict(p)
+                    for p in raw["routing_policies"]
+                    if isinstance(p, dict) and p.get("outbound_remark") and p.get("targets")
+                ]
             self.settings = AppSettings.from_dict(raw.get("settings", self.settings.to_dict()))
             if "download_routing" in raw:
                 self.download_routing = DownloadRoutingConfig.from_dict(raw.get("download_routing"))
@@ -308,6 +325,161 @@ class DomainRegistry:
     def enabled_rules(self) -> list[DomainRule]:
         with self._lock:
             return [r for r in self.rules if r.enabled]
+
+    # ── Multi-Outbound Routing Policies CRUD ───────────────────────────────
+
+    def _normalize_policy_targets(self, match_type: str, raw_targets: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for raw in raw_targets:
+            tok = raw.strip()
+            if not tok:
+                continue
+            if match_type == "domain":
+                val = normalize_and_validate_domain(tok)
+                if not val.valid:
+                    raise ValueError(val.error)
+                norm = val.normalized
+            else:
+                norm = tok.replace("\\", "/")
+                if not norm.lower().endswith(".exe") and "/" not in norm:
+                    norm = f"{norm}.exe"
+            key = norm.lower()
+            if key not in seen:
+                seen.add(key)
+                cleaned.append(norm)
+        if not cleaned:
+            raise ValueError("حداقل یک دامنه یا نام برنامه معتبر وارد کنید.")
+        return cleaned
+
+    def get_policy(self, policy_id: str) -> RoutingPolicy | None:
+        with self._lock:
+            for p in self.routing_policies:
+                if p.id == policy_id:
+                    return p
+            return None
+
+    def enabled_policies(self, client_id: str | None = None) -> list[RoutingPolicy]:
+        with self._lock:
+            out: list[RoutingPolicy] = []
+            for p in self.routing_policies:
+                if not p.enabled:
+                    continue
+                if client_id is not None and p.target_client not in ("both", client_id):
+                    continue
+                out.append(p)
+            return out
+
+    def add_policy(
+        self,
+        name: str,
+        match_type: str,
+        targets: list[str],
+        outbound_remark: str,
+        target_client: str = "both",
+        enabled: bool = True,
+        network: str = "tcp,udp",
+    ) -> RoutingPolicy:
+        mtype = match_type.lower().strip()
+        if mtype not in ("domain", "process"):
+            raise ValueError("نوع سیاست باید دامنه یا برنامه باشد.")
+        tclient = target_client.lower().strip()
+        if tclient not in ("both", "v2rayn", "pattn"):
+            raise ValueError("کلاینت هدف نامعتبر است.")
+        remark = outbound_remark.strip()
+        if not remark:
+            raise ValueError("انتخاب سرور خروجی (Remarks) الزامی است.")
+        norm_targets = self._normalize_policy_targets(mtype, targets)
+        with self._lock:
+            pol = RoutingPolicy(
+                name=name.strip() or remark,
+                match_type=mtype,
+                targets=norm_targets,
+                outbound_remark=remark,
+                target_client=tclient,
+                enabled=bool(enabled),
+                network=network.strip() or "tcp,udp",
+            )
+            self.routing_policies.append(pol)
+            self.save()
+            return pol
+
+    def update_policy(
+        self,
+        policy_id: str,
+        name: str,
+        match_type: str,
+        targets: list[str],
+        outbound_remark: str,
+        target_client: str = "both",
+        enabled: bool = True,
+        network: str = "tcp,udp",
+    ) -> RoutingPolicy:
+        mtype = match_type.lower().strip()
+        if mtype not in ("domain", "process"):
+            raise ValueError("نوع سیاست باید دامنه یا برنامه باشد.")
+        tclient = target_client.lower().strip()
+        if tclient not in ("both", "v2rayn", "pattn"):
+            raise ValueError("کلاینت هدف نامعتبر است.")
+        remark = outbound_remark.strip()
+        if not remark:
+            raise ValueError("انتخاب سرور خروجی (Remarks) الزامی است.")
+        norm_targets = self._normalize_policy_targets(mtype, targets)
+        with self._lock:
+            pol = self.get_policy(policy_id)
+            if not pol:
+                raise KeyError("سیاست مسیریابی موردنظر پیدا نشد.")
+            pol.name = name.strip() or remark
+            pol.match_type = mtype
+            pol.targets = norm_targets
+            pol.outbound_remark = remark
+            pol.target_client = tclient
+            pol.enabled = bool(enabled)
+            pol.network = network.strip() or "tcp,udp"
+            pol.updated_at = utc_now_iso()
+            self.save()
+            return pol
+
+    def toggle_policy(self, policy_id: str, enabled: bool | None = None) -> RoutingPolicy:
+        with self._lock:
+            pol = self.get_policy(policy_id)
+            if not pol:
+                raise KeyError("سیاست مسیریابی موردنظر پیدا نشد.")
+            pol.enabled = (not pol.enabled) if enabled is None else bool(enabled)
+            pol.updated_at = utc_now_iso()
+            self.save()
+            return pol
+
+    def remove_policy(self, policy_id: str) -> RoutingPolicy:
+        with self._lock:
+            for idx, pol in enumerate(self.routing_policies):
+                if pol.id == policy_id:
+                    removed = self.routing_policies.pop(idx)
+                    self.save()
+                    return removed
+            raise KeyError("سیاست مسیریابی موردنظر پیدا نشد.")
+
+    def find_policy_direct_overlaps(self, policy: RoutingPolicy) -> list[str]:
+        """Return targets in *policy* that also exist in enabled Direct domain or download-app rules.
+
+        Precedence contract: an enabled RoutingPolicy wins over Direct bypass rules so
+        traffic explicitly pinned to a secondary server never silently leaks Direct.
+        """
+        with self._lock:
+            if policy.match_type == "domain":
+                direct_domains = {r.domain.lower() for r in self.rules if r.enabled}
+                if self.download_routing.mode == "direct":
+                    direct_domains |= {d.domain.lower() for d in self.download_routing.download_domains if d.enabled}
+                return [t for t in policy.targets if t.lower() in direct_domains]
+            direct_apps = (
+                {a.exe_name.lower() for a in self.download_routing.apps if a.enabled}
+                if self.download_routing.mode == "direct"
+                else set()
+            )
+            return [
+                t for t in policy.targets
+                if Path(t.replace("\\", "/")).name.lower() in direct_apps
+            ]
 
     # ── Download Routing CRUD ──────────────────────────────────────────────
 
