@@ -65,6 +65,9 @@ def test_route_tester_matches_exact_precedence_and_edge_cases(tmp_path: Path) ->
     assert any("PattN" in w for w in dec_game.warnings)
 
     # 4. Direct download app (IDMan.exe / custom) in direct mode vs vpn mode
+    # Explicitly enable IDMan.exe so test is deterministic on clean CI runners without IDM installed
+    idm_app = next(a for a in reg.download_routing.apps if a.exe_name.lower() == "idman.exe")
+    reg.toggle_download_app(idm_app.id, enabled=True)
     dec_idm = explain_route("IDMan.exe", reg)
     assert dec_idm.route == "direct"
     reg.set_download_mode("vpn")

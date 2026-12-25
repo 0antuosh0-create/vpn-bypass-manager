@@ -412,6 +412,9 @@ def test_overlap_detection_and_sync_engine_no_false_drift(tmp_path: Path) -> Non
     reg = DomainRegistry(tmp_path / "data")
     reg.add_rule("openai.com", include_subdomains=True)
     reg.set_download_mode("direct")
+    # Explicitly enable IDMan.exe so test is deterministic on clean CI runners without IDM installed
+    idm_app = next(a for a in reg.download_routing.apps if a.exe_name.lower() == "idman.exe")
+    reg.toggle_download_app(idm_app.id, enabled=True)
     pol_dom = reg.add_policy("AI", "domain", ["openai.com"], "NL-AI")
     pol_app = reg.add_policy("IDM Second VPN", "process", ["IDMan.exe"], "NL-AI")
 
