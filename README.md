@@ -34,7 +34,7 @@ VPN Bypass Manager lets you manage **Arman VPN**, **v2rayN**, and **PattN** (Xra
 - **Interactive Network Topology & Zero-Shift Inspector:** Clean 4-column split-tunnel diagram distinguishing *confirmed* vs. *inferred* links, hover/click path highlighting, arrow-key navigation, `Esc`/`R` shortcuts, contextual quick-actions (copy value, filter logs, jump to rules/clients), and a locked `264×408` scrollable Inspector (`0 px` layout shift).
 - **Domain Bypass Management:** Add, edit, toggle, search, filter, batch-add, and import/export (`JSON` / `.txt`) domain rules with normalization, validation, and duplicate/subdomain-overlap detection.
 - **Download Traffic Routing:** Explicit **VPN ON / Direct** control for download managers (`IDM`, `FDM`, `qBittorrent`, `JDownloader`, `aria2`, etc.), optional download mirror domains, and BitTorrent protocol routing on v2rayN/PattN without breaking explicit domain bypass rules. See [docs/DOWNLOAD_ROUTING.md](docs/DOWNLOAD_ROUTING.md).
-- **Safe Synchronization & Scoped UAC Restart:** Detects drift between `registry.json`, Arman VPN, v2rayN, and PattN; creates SHA-256 verified backups before every write; validates Xray configs via `xray.exe run -test`; verifies changes after sync; and restarts elevated `v2rayN` or `PattN` via Windows UAC only when you explicitly confirm.
+- **Safe Synchronization & Quiet UAC Restart:** Detects drift between `registry.json`, Arman VPN, v2rayN, and PattN; skips no-op writes and empty backups; creates WAL-safe SQLite and SHA-256 verified backups with `fsync` before real writes; validates Xray configs via `xray.exe run -test`; tracks running core snapshots so restart hints auto-clear after reload; surfaces **dual-TUN conflict warnings**; and restarts elevated `v2rayN` or `PattN` via Windows UAC only when you explicitly confirm.
 - **Intelligent First-Run Setup Wizard:** Read-only multi-signal system discovery checking OS environment, physical vs. virtual/TUN adapters (`winreg` metadata), installed VPN clients, Xray Core, and download managers, with manual folder selection and secret-free diagnostic export.
 - **Live Traffic Monitoring:** Lightweight `psutil` + `winreg` adapter classification clearly distinguishing *measured* tunnel throughput from *estimated* direct throughput.
 - **Backups & Crash Recovery:** Timestamped SHA-256 snapshots, baseline preservation, Undo Latest, per-client restore, ZIP export, and interrupted-operation recovery journal. See [docs/BACKUP_AND_RECOVERY.md](docs/BACKUP_AND_RECOVERY.md).
@@ -55,11 +55,11 @@ VPN Bypass Manager lets you manage **Arman VPN**, **v2rayN**, and **PattN** (Xra
 
 ### Option 1: Windows Installer (Recommended)
 
-1. Download **`VPNBypassManager-Setup-1.0.2.exe`** and **`SHA256SUMS.txt`** from the [latest release](https://github.com/0antuosh0-create/vpn-bypass-manager/releases/latest).
+1. Download **`VPNBypassManager-Setup-1.0.3.exe`** and **`SHA256SUMS.txt`** from the [latest release](https://github.com/0antuosh0-create/vpn-bypass-manager/releases/latest).
 2. Verify the SHA-256 checksum in PowerShell:
 
    ```powershell
-   Get-FileHash .\VPNBypassManager-Setup-1.0.2.exe -Algorithm SHA256
+   Get-FileHash .\VPNBypassManager-Setup-1.0.3.exe -Algorithm SHA256
    Get-Content .\SHA256SUMS.txt
    ```
 
@@ -68,7 +68,7 @@ VPN Bypass Manager lets you manage **Arman VPN**, **v2rayN**, and **PattN** (Xra
 
 ### Option 2: Portable ZIP
 
-Download **`VPNBypassManager-Portable-1.0.2.zip`**, verify its SHA-256 hash against `SHA256SUMS.txt`, extract anywhere, and run `VPNBypassManager.exe`.
+Download **`VPNBypassManager-Portable-1.0.3.zip`**, verify its SHA-256 hash against `SHA256SUMS.txt`, extract anywhere, and run `VPNBypassManager.exe`.
 
 > **Windows SmartScreen Note:** Public open-source builds are currently **unsigned** (no OV/EV code-signing certificate). Windows SmartScreen may display an *"Unknown publisher"* prompt on first launch. You can verify the release checksum against `SHA256SUMS.txt`, inspect the GitHub Actions workflow logs, or build directly from source below.
 
@@ -139,7 +139,8 @@ pyinstaller VPNBypassManager.spec --noconfirm --clean
 - Never modifies Windows DNS, Windows Firewall, `hosts` file, or unrelated system routes/adapters.
 - Never stores VPN credentials, API tokens, passwords, UUIDs, or subscription URLs in `registry.json`, logs, or diagnostic exports.
 - Never silently restarts or disconnects any VPN client or active download.
-- Creates a SHA-256 verified backup before every configuration write and rolls back on failure.
+- Creates a SHA-256 verified, `fsync`-durable backup (using SQLite's online `backup()` API for `.db` files) before every configuration write and rolls back on failure.
+- Guards JSON config updates against explicit `null` sections and protects `DomainRegistry` mutations with a re-entrant `RLock`.
 - Enforces UTF-8 replacement decoding on Windows subprocess output and strict path containment for backup restores.
 
 ## Known Limitations

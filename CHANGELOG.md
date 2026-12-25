@@ -2,6 +2,27 @@
 
 All notable changes to **VPN Bypass Manager** are documented in this file.
 
+## [1.0.3] — 2026-12-25
+
+### Added
+- **Dual-TUN Conflict Warning (`core/sync_engine.py`, `ui/pages/overview_page.py`, `ui/pages/clients_page.py`):** Detects when two or more VPN clients (`Arman VPN`, `v2rayN`, `PattN`) are simultaneously connected in TUN mode and surfaces a clear warning badge/notice to help avoid competing Windows default routes and DNS leaks.
+- **Smart Restart Regression Tests (`tests/test_restart_behavior.py`):** Covers no-op syncs, external `guiNDB.db`/`config.json` `mtime` bumps on both `v2rayN` and `PattN`, real diffs staying pending until core reload, auto-clearing on restart, and skipping empty backups.
+- **Adversarial Reliability Tests (`tests/test_adversarial_audit.py`):** Covers uncheckpointed SQLite WAL backups (including paths containing `#`, `,`, `%`, and spaces), `null` JSON section resilience, `partial` sync status reporting, and 12-thread concurrent `DomainRegistry` CRUD.
+
+### Fixed
+- **Smart Diff-Based Sync & Quiet Restart UX (`adapters/v2rayn.py`, `core/sync_engine.py`, `ui/main_window.py`):**
+  - Skips rewriting `guiNDB.db`, `binConfigs/config.json`, and `SystemProxyExceptions` when rules are unchanged — eliminating false-positive restart warnings and redundant backup snapshots.
+  - Replaces blind `mtime` checks in `get_status()` with `(pid, start_time)` core-snapshot tracking (plus unreadable elevated `core_running` handling) and content-based rule drift checks that auto-clear once the client restarts or reloads.
+  - Softens the restart banner from a loud amber warning to a calm `InfoBanner` with brief `info` toasts so multiple edits can be batched before restarting.
+- **WAL-Safe SQLite Backups & `fsync` Copies (`core/backup_manager.py`):** Captures consistent SQLite snapshots via the online `backup()` API using RFC-encoded `Path.as_uri()` read-only URIs, and flushes/`fsync`s atomic restore copies before `os.replace()`.
+- **`null` JSON Section Guards (`adapters/v2rayn.py`, `adapters/elevation.py`):** Guards `dns`, `dns.servers`, `routing`, `routing.rules`, `SystemProxyItem`, and `SimpleDNSItem` against explicit `null` values.
+- **Thread-Safe `DomainRegistry` CRUD (`core/registry.py`):** Protects mutating rule and download-routing operations under `self._lock` (`RLock`).
+- **Accurate Partial Sync Status (`core/sync_engine.py`):** Logs `"partial"` instead of `"success"` when one client succeeds while another fails during `get_status()`.
+- **Teardown Safety (`ui/main_window.py`):** Guards queued startup `QTimer.singleShot` callbacks with `if self._closing: return`.
+
+### Changed
+- **GitHub Actions Node 24 Upgrade (`.github/workflows/release.yml`):** Upgraded `actions/checkout`, `actions/setup-python`, and `actions/upload-artifact` to `@v7` to resolve Node.js 20 deprecation warnings.
+
 ## [1.0.2] — 2026-12-24
 
 ### Added

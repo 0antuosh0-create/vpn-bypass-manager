@@ -3,7 +3,7 @@
 
 #define MyAppName "VPN Bypass Manager"
 #define MyAppNameFa "مدیریت استثناهای VPN"
-#define MyAppVersion "1.0.2"
+#define MyAppVersion "1.0.3"
 #define MyAppPublisher "VPN Bypass Manager Contributors"
 #define MyAppURL "https://github.com/0antuosh0-create/vpn-bypass-manager"
 #define MyAppExeName "VPNBypassManager.exe"
