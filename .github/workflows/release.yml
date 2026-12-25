@@ -67,7 +67,7 @@ jobs:
       - name: Compile Inno Setup installer and portable ZIP
         shell: pwsh
         run: |
-          $ver = if ($env:GITHUB_REF_NAME -match '^v(.+)$') { $matches[1] } else { "1.0.3" }
+          $ver = if ($env:GITHUB_REF_NAME -match '^v(.+)$') { $matches[1] } else { "1.0.4" }
           New-Item -ItemType Directory -Force -Path installer_output | Out-Null
 
           $iscc = @(
@@ -92,7 +92,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          $ver = if ($env:GITHUB_REF_NAME -match '^v(.+)$') { $matches[1] } else { "1.0.3" }
+          $ver = if ($env:GITHUB_REF_NAME -match '^v(.+)$') { $matches[1] } else { "1.0.4" }
           $setup = (Resolve-Path "installer_output\VPNBypassManager-Setup-$ver.exe").Path
           $installDir = "$env:LOCALAPPDATA\Programs\VPNBypassManager"
           $dataDir = "$env:LOCALAPPDATA\VPNBypassManager"

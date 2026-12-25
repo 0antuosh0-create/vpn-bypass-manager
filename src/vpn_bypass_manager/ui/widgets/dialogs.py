@@ -309,7 +309,7 @@ class PolicyDialog(QDialog):
         self.profiles_by_client = profiles_by_client
         self._policy = policy
         self._user_edited_name = bool(policy and policy.name.strip())
-        self._user_overrode_client = policy is not None
+        self._user_overrode_client = bool(policy and policy.outbound_remark.strip())
         self._selected_remark_value = policy.outbound_remark if policy else ""
         self._active_group_key: str = ""  # "" = all subscription groups
         self._group_buttons: list[QPushButton] = []

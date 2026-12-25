@@ -81,8 +81,10 @@ def test_route_tester_matches_exact_precedence_and_edge_cases(tmp_path: Path) ->
     dec_ai_after = explain_route("openai.com", reg)
     assert dec_ai_after.route == "direct"
 
-    # 7. Default VPN proxy & invalid input
+    # 7. Default VPN proxy, URL normalization (must NOT be mistaken for a process path!), & invalid input
     assert explain_route("wikipedia.org", reg).route == "proxy"
+    dec_url = explain_route("https://ems.sbu.ac.ir/login", reg)
+    assert dec_url.kind == "domain" and dec_url.route == "direct"
     assert explain_route("not a domain !@#", reg).route == "unknown"
 
 

@@ -62,6 +62,8 @@ class RouteDecision:
 
 def _is_process_query(raw: str, registry: DomainRegistry) -> bool:
     low = raw.strip().lower()
+    if low.startswith(("http://", "https://")):
+        return False
     if low.endswith(".exe") or "\\" in low or "/" in low:
         return True
     for pol in registry.routing_policies:

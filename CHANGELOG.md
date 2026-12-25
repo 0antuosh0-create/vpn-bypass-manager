@@ -2,6 +2,30 @@
 
 All notable changes to **VPN Bypass Manager** are documented in this file.
 
+## [1.0.4] — 2026-12-25
+
+### Added
+- **Native Multi-Outbound / Policy-Based Routing (`core/models.py`, `core/registry.py`, `adapters/v2rayn.py`, `core/sync_engine.py`, `ui/pages/domains_page.py`, `ui/widgets/dialogs.py`):**
+  - Route specific websites/domains or desktop apps (`tcp,udp`) through a secondary saved `v2rayN` or `PattN` server (`OutboundTag = ProfileItem.Remarks`) while all other traffic stays on the default VPN or Direct.
+  - Added a minimalist segmented switcher inside **قوانین دامنه** (`استثنای مستقیم | مسیریابی چندخروجی`), keeping the sidebar at 7 items.
+  - **2-step Subscription-Grouped `PolicyDialog`:** Reads `SubItem` (`Id, Remarks, Sort`) and `ProfileItem` (`IndexId, Remarks, ConfigType, Subid`) strictly read-only (`?mode=ro`) with **zero credentials/URLs** read, stored, or logged; groups servers under their actual subscription chips (disambiguating duplicate `SubItem.Remarks`, placing orphaned/empty `Subid` under «دستی / بدون اشتراک»); includes live cross-group search, optional `فقط نام‌های یکتا` chip (OFF by default with `نمایش X از Y` counter), quick-example chips, `.exe` browse button (preserving paths containing commas), smart client auto-selection, and collapsible `+ تنظیمات بیشتر`.
+  - **Duplicate & Missing-Server Safety:** Strictly skips duplicate `Remarks` on `PattN` (with UI Save guard) and warns on `v2rayN`; skips missing/unloaded servers without writing dangling `outboundTag`s to `binConfigs/config.json`; enforces deterministic precedence (`RoutingPolicy` > Direct bypass > catch-all proxy), excludes policy-claimed domains from all `direct-dns-*` servers and `SystemProxyExceptions`, and shows inline overlap hints (incl. subdomain/parent coverage).
+  - **Topology `خروجی دوم` Node (`core/topology.py`, `ui/widgets/topology_view.py`):** Conditionally displays the secondary outbound path in Column 0 with adaptive 5-card spacing and a dedicated upper routing gutter, keeping the `264×408` Inspector locked at `0 px` shift.
+- **Contextual `؟` Help Popovers (`ui/widgets/components.py`, all 7 pages):** Subtle circular `؟` button in every page header opening a short, warm, witty Persian help card with a practical tip (zero persistent banners).
+- **Instant Offline Route Tester (`core/route_tester.py`, `ui/pages/domains_page.py`):** Collapsible single-line bar («این از کجا رد میشه؟») predicting exact routing path, matched rule/policy, overlaps, and warnings using the same precedence as `v2rayN`/`PattN` sync.
+- **One-Click Quick Presets (`core/route_tester.py`, `ui/pages/domains_page.py`):** Compact `پک‌های آماده` menu (**هوش مصنوعی (AI)**, **بانکی و ایرانی**, **گیمینگ و لانچرها**) with smart deduplication on Direct rules and pre-filled `PolicyDialog` on Multi-Outbound.
+- **System Tray Quick Actions (`ui/main_window.py`):** Guarded `QSystemTrayIcon` with read-only status line (Sync / Restart pending / Dual-TUN conflict), one-click Sync, conditional `v2rayN`/`PattN` restart, and clean teardown.
+- **Secret-Free Portable Export / Import (`core/registry.py`, `ui/pages/settings_page.py`):** Schema-versioned JSON bundle (`vpn-bypass-manager-bundle`) exporting/importing only user rules, download settings (stripping `custom_path`), and `routing_policies` with strict pre-mutation validation and zero credentials/PII/local paths.
+- **Regression Suites:** Added `tests/test_multi_outbound_policies.py` (12 tests) and `tests/test_daily_driver_features.py` (4 tests).
+
+### Fixed
+- **Duplicate `Remarks` Dropped in `PolicyDialog`:** Keyed cross-client merging by `(sub_id, remarks, config_type, occurrence_index)` so every server row within and across subscriptions stays visible with accurate chip counts (fixed 74 dropped servers on live `v2rayN` DB).
+- **Stale Policies on Pre-Policy Backup Restore (`core/registry.py`):** `load_snapshot()` now clears `routing_policies` when restoring older snapshots that lack the `"routing_policies"` key.
+- **URL Mistaken for Process Path in Route Tester (`core/route_tester.py`):** `_is_process_query()` now treats `http://` / `https://` inputs as domains rather than Windows file paths.
+- **Comma-Containing Windows Paths (`ui/widgets/dialogs.py`):** Preserved drive paths containing commas (e.g., `E:\...\god, please\app.exe`) in `process` mode.
+- **Preset `PolicyDialog` Smart Client Default (`ui/widgets/dialogs.py`):** Avoided locking `_user_overrode_client` when opening a pre-filled seed policy with an empty `outbound_remark`.
+- **RTL `QListWidget` Width, Qt Mnemonics & Scrollbar Polish (`ui/widgets/dialogs.py`, `ui/theme.py`):** Disabled `setUniformItemSizes(True)` + called `doItemsLayout()` so left-side protocol pills never clip in Dark RTL mode; escaped `&` as `&&` in group chip labels; bumped chip bar height to `38 px` for horizontal scrollbars; replaced `▸`/`▾` with universal `+`/`−`; hid tray icon on `closeEvent()` to avoid ghost icons.
+
 ## [1.0.3] — 2026-12-25
 
 ### Added

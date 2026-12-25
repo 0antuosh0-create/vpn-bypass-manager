@@ -32,7 +32,8 @@ VPN Bypass Manager lets you manage **Arman VPN**, **v2rayN**, and **PattN** (Xra
 
 - **Calm Minimalist Interface:** Quiet monochrome Dark & Light themes with crisp 1 px hairlines, restrained sage-emerald accents, bundled **Vazirmatn** typography, and **Microsoft Fluent System Icons** (MIT) — zero decorative glows, gradients, or visual clutter.
 - **Interactive Network Topology & Zero-Shift Inspector:** Clean 4-column split-tunnel diagram distinguishing *confirmed* vs. *inferred* links, hover/click path highlighting, arrow-key navigation, `Esc`/`R` shortcuts, contextual quick-actions (copy value, filter logs, jump to rules/clients), and a locked `264×408` scrollable Inspector (`0 px` layout shift).
-- **Domain Bypass Management:** Add, edit, toggle, search, filter, batch-add, and import/export (`JSON` / `.txt`) domain rules with normalization, validation, and duplicate/subdomain-overlap detection.
+- **Domain Bypass & Multi-Outbound Routing:** Add, edit, toggle, search, filter, batch-add, and import/export (`JSON` / `.txt`) domain bypass rules, plus native **Multi-Outbound / Policy-Based Routing** directing specific websites or desktop apps (`tcp,udp`) through a secondary saved `v2rayN` or `PattN` server grouped by subscription (`SubItem`, strictly secret-free read-only SQLite). Includes duplicate-`Remarks` guards, DNS-leak exclusion, overlap precedence hints, an instant offline **Route Tester**, and one-click **Quick Presets** (`AI`, `Banking/Iran`, `Gaming`).
+- **Contextual Help, System Tray & Portable Rules I/O:** Subtle `؟` help popover on all 7 pages, concise **System Tray** quick actions (live status, Sync Now, conditional `v2rayN`/`PattN` restart), and secret-free **JSON Export / Import** in Settings (zero server credentials, `custom_path`, or PII).
 - **Download Traffic Routing:** Explicit **VPN ON / Direct** control for download managers (`IDM`, `FDM`, `qBittorrent`, `JDownloader`, `aria2`, etc.), optional download mirror domains, and BitTorrent protocol routing on v2rayN/PattN without breaking explicit domain bypass rules. See [docs/DOWNLOAD_ROUTING.md](docs/DOWNLOAD_ROUTING.md).
 - **Safe Synchronization & Quiet UAC Restart:** Detects drift between `registry.json`, Arman VPN, v2rayN, and PattN; skips no-op writes and empty backups; creates WAL-safe SQLite and SHA-256 verified backups with `fsync` before real writes; validates Xray configs via `xray.exe run -test`; tracks running core snapshots so restart hints auto-clear after reload; surfaces **dual-TUN conflict warnings**; and restarts elevated `v2rayN` or `PattN` via Windows UAC only when you explicitly confirm.
 - **Intelligent First-Run Setup Wizard:** Read-only multi-signal system discovery checking OS environment, physical vs. virtual/TUN adapters (`winreg` metadata), installed VPN clients, Xray Core, and download managers, with manual folder selection and secret-free diagnostic export.
@@ -55,11 +56,11 @@ VPN Bypass Manager lets you manage **Arman VPN**, **v2rayN**, and **PattN** (Xra
 
 ### Option 1: Windows Installer (Recommended)
 
-1. Download **`VPNBypassManager-Setup-1.0.3.exe`** and **`SHA256SUMS.txt`** from the [latest release](https://github.com/0antuosh0-create/vpn-bypass-manager/releases/latest).
+1. Download **`VPNBypassManager-Setup-1.0.4.exe`** and **`SHA256SUMS.txt`** from the [latest release](https://github.com/0antuosh0-create/vpn-bypass-manager/releases/latest).
 2. Verify the SHA-256 checksum in PowerShell:
 
    ```powershell
-   Get-FileHash .\VPNBypassManager-Setup-1.0.3.exe -Algorithm SHA256
+   Get-FileHash .\VPNBypassManager-Setup-1.0.4.exe -Algorithm SHA256
    Get-Content .\SHA256SUMS.txt
    ```
 
@@ -68,7 +69,7 @@ VPN Bypass Manager lets you manage **Arman VPN**, **v2rayN**, and **PattN** (Xra
 
 ### Option 2: Portable ZIP
 
-Download **`VPNBypassManager-Portable-1.0.3.zip`**, verify its SHA-256 hash against `SHA256SUMS.txt`, extract anywhere, and run `VPNBypassManager.exe`.
+Download **`VPNBypassManager-Portable-1.0.4.zip`**, verify its SHA-256 hash against `SHA256SUMS.txt`, extract anywhere, and run `VPNBypassManager.exe`.
 
 > **Windows SmartScreen Note:** Public open-source builds are currently **unsigned** (no OV/EV code-signing certificate). Windows SmartScreen may display an *"Unknown publisher"* prompt on first launch. You can verify the release checksum against `SHA256SUMS.txt`, inspect the GitHub Actions workflow logs, or build directly from source below.
 

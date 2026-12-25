@@ -671,6 +671,8 @@ class MainWindow(QMainWindow):
             self.tb_status_lbl.setText("در حال پایان عملیات و بستن برنامه…")
             event.ignore()
             return
+        if self._tray_icon is not None:
+            self._tray_icon.hide()
         super().closeEvent(event)
 
     def _setup_system_tray(self, ico) -> None:
