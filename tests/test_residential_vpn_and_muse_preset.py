@@ -138,6 +138,12 @@ def test_meta_muse_preset_valid_and_routes_companions_consistently(tmp_path: Pat
         "ecto1usercontent.com",
         "cdninstagram.com",
         "fbsbx.com",
+        "facebook.net",
+        "instagram.com",
+        "fbthirdpartypixel.com",
+        "whatsapp.net",
+        "oculuscdn.com",
+        "meta-agents-apps.workers.dev",
     }
     preset_domains = [d for d, _lbl in entries]
     assert set(preset_domains) == expected_domains
@@ -146,7 +152,20 @@ def test_meta_muse_preset_valid_and_routes_companions_consistently(tmp_path: Pat
 
     reg = DomainRegistry(tmp_path / "data")
     reg.add_policy("muse.ai", "domain", preset_domains, "US-Res", target_client="v2rayn")
-    for probe in ("muse.ai", "api.muse.ai", "auth.meta.com", "gateway.meta.ai", "scontent.fbcdn.net", "www.facebook.com"):
+    for probe in (
+        "muse.ai",
+        "api.muse.ai",
+        "auth.meta.com",
+        "gateway.meta.ai",
+        "scontent.fbcdn.net",
+        "www.facebook.com",
+        "connect.facebook.net",
+        "www.instagram.com",
+        "x-marketing.fbthirdpartypixel.com",
+        "scontent.cdn.whatsapp.net",
+        "static.oculuscdn.com",
+        "app.meta-agents-apps.workers.dev",
+    ):
         dec = explain_route(probe, reg)
         assert dec.route == "policy", f"{probe} routed to {dec.route} instead of policy"
         assert "US-Res" in dec.route_label_fa
