@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import time
 from pathlib import Path
 
 from vpn_bypass_manager.adapters.base import VpnClientAdapter, find_running_pids
@@ -18,8 +20,9 @@ from vpn_bypass_manager.core.models import (
     DomainRule,
     DownloadAppRule,
 )
+from vpn_bypass_manager.core.traffic_monitor import _IGNORE_KEYWORDS
 
-# Keywords identifying adapters owned by OTHER supported VPN clients (never claim these as Residential VPN)
+# Keywords identifying adapters owned by OTHER VPN clients (never claim these as Residential VPN)
 _OTHER_CLIENT_TUN_KEYWORDS = (
     "xray",
     "sing",
@@ -27,18 +30,37 @@ _OTHER_CLIENT_TUN_KEYWORDS = (
     "pattn",
     "aether",
     "arman",
+    "happ",
+    "karing",
+    "hiddify",
+    "wiresock",
+    "lantern",
+    "v2raydar",
+    "openvpn",
+    "tap-windows",
     "tailscale",
     "zerotier",
     "warp",
     "cloudflare",
     "proton",
     "nord",
+    "mullvad",
+    "expressvpn",
+    "surfshark",
+    "cyberghost",
+    "anyconnect",
+    "fortinet",
     "clash",
     "nekobox",
 )
 
 _RESIDENTIAL_EXACT_KEYWORDS = ("residential", "rvpn", "zeus")
-_GENERIC_TUN_KEYWORDS = ("wintun", "wireguard", "openvpn", "tun")
+# Strict word-boundary regex so OS adapters like "Microsoft Teredo Tunneling Adapter" never match "tun"
+_GENERIC_TUN_RE = re.compile(r"\b(?:wintun|wireguard|tun\d*)\b", re.IGNORECASE)
+_COUNTRY_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,4})?$")
+
+_META_CACHE: tuple[float, dict[str, str]] | None = None
+_META_CACHE_TTL_S = 10.0
 
 
 def _default_install_exe() -> Path:
@@ -51,40 +73,59 @@ def _default_settings_path() -> Path:
     return roaming_app / "Residential VPN" / "Residential VPN" / "settings.json"
 
 
+def _cached_adapter_descriptions() -> dict[str, str]:
+    """Briefly cache winreg adapter descriptions so idle sdk-agent polling stays <3 ms."""
+    global _META_CACHE
+    now = time.monotonic()
+    if _META_CACHE is not None and (now - _META_CACHE[0]) < _META_CACHE_TTL_S:
+        return _META_CACHE[1]
+    from vpn_bypass_manager.core.traffic_monitor import query_windows_adapter_metadata
+
+    meta = query_windows_adapter_metadata(timeout_s=2.0)
+    desc_map = {name: info.description for name, info in meta.items()}
+    _META_CACHE = (now, desc_map)
+    return desc_map
+
+
 def _detect_residential_tun_iface(active_ifaces: list[tuple[str, str]] | None = None) -> str:
     """Return the active Wintun/WireGuard adapter alias belonging to Residential VPN, if any.
 
     Each item in ``active_ifaces`` is ``(alias, description)`` for currently UP adapters.
-    Explicitly ignores adapters belonging to v2rayN, PattN, Arman VPN, or other named VPNs
-    so an idle background ``sdk-agent.exe`` never triggers a false Dual-TUN conflict.
+    Explicitly ignores Windows pseudo/virtual adapters (Teredo, WSL, Hyper-V, VMware, etc.)
+    and adapters owned by other VPN clients so an idle ``sdk-agent.exe`` never triggers a
+    false Dual-TUN conflict.
     """
     if active_ifaces is None:
         try:
             import psutil
-            from vpn_bypass_manager.core.traffic_monitor import query_windows_adapter_metadata
 
             stats = psutil.net_if_stats() or {}
-            meta = query_windows_adapter_metadata(timeout_s=2.0)
+            desc_map = _cached_adapter_descriptions()
             active_ifaces = [
-                (name, meta[name].description if name in meta else "")
+                (name, desc_map.get(name, ""))
                 for name, st in stats.items()
                 if st.isup
             ]
         except Exception:
             return ""
 
-    # First pass: explicit Residential VPN adapter match
+    filtered: list[tuple[str, str, str]] = []
     for alias, desc in active_ifaces:
         combined = f"{alias} {desc}".lower()
+        if any(k in combined for k in _IGNORE_KEYWORDS):
+            continue
+        filtered.append((alias, desc, combined))
+
+    # First pass: explicit Residential VPN adapter match
+    for alias, _desc, combined in filtered:
         if any(k in combined for k in _RESIDENTIAL_EXACT_KEYWORDS):
             return alias
 
-    # Second pass: generic Wintun/WireGuard/OpenVPN adapter not owned by another known client
-    for alias, desc in active_ifaces:
-        combined = f"{alias} {desc}".lower()
+    # Second pass: generic Wintun/WireGuard/tunN adapter not owned by another known VPN client
+    for alias, _desc, combined in filtered:
         if any(k in combined for k in _OTHER_CLIENT_TUN_KEYWORDS):
             continue
-        if any(k in combined for k in _GENERIC_TUN_KEYWORDS):
+        if _GENERIC_TUN_RE.search(combined):
             return alias
     return ""
 
@@ -127,8 +168,11 @@ class ResidentialVpnAdapter(VpnClientAdapter):
         try:
             data = json.loads(sp.read_text(encoding="utf-8-sig"))
             if isinstance(data, dict):
-                country = str(data.get("lastCountry") or "").strip().upper()
-                return country if len(country) <= 8 else ""
+                raw = data.get("lastCountry")
+                if isinstance(raw, str):
+                    country = raw.strip().upper()
+                    if _COUNTRY_RE.fullmatch(country):
+                        return country
         except (OSError, json.JSONDecodeError, ValueError):
             pass
         return ""

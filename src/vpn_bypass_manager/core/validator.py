@@ -108,12 +108,17 @@ def find_rule_conflict(
       - "covers": this rule with include_subdomains would cover an existing child rule
       - None: no conflict
     """
+    # Always check exact duplicates across ALL rules before checking parent/child coverage,
+    # otherwise an earlier parent rule (e.g. meta.com) hides an exact duplicate (e.g. auth.meta.com).
     for rule in existing_rules:
         if ignore_rule_id and rule.id == ignore_rule_id:
             continue
         if rule.domain == candidate_domain:
             return ("duplicate", f"دامنه {candidate_domain} قبلاً در فهرست ثبت شده است.")
 
+    for rule in existing_rules:
+        if ignore_rule_id and rule.id == ignore_rule_id:
+            continue
         if rule.enabled and rule.include_subdomains and candidate_domain.endswith("." + rule.domain):
             return (
                 "covered",
