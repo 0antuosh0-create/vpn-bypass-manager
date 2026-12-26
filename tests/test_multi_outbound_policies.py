@@ -868,3 +868,57 @@ def test_subscription_keeps_all_10_servers_including_duplicates_and_mixed_types(
     assert "۴ از ۱۰" in dlg.selected_server_lbl.text()
     dlg.close()
 
+
+def test_direct_builtin_outbound_process_policy_order_and_route_tester(tmp_path: Path) -> None:
+    from vpn_bypass_manager.adapters.arman_vpn import ArmanVpnAdapter
+    from vpn_bypass_manager.core.route_tester import explain_route
+
+    v2_dir = _make_fake_fork_install(tmp_path / "v2", [])
+    arman_dir = tmp_path / "arman"
+    arman_dir.mkdir(parents=True)
+    (arman_dir / "config.json").write_text(json.dumps({"tun": {"programs": []}}), encoding="utf-8")
+
+    v2 = V2RayNAdapter(v2rayn_dir=v2_dir)
+    v2._is_running_info = lambda process_snapshot=None: (False, False, False)  # type: ignore[method-assign]
+    arman = ArmanVpnAdapter(user_data_dir=arman_dir)
+    arman.is_running = lambda: False  # type: ignore[method-assign]
+
+    reg = DomainRegistry(tmp_path / "data")
+    reg.set_download_mode("vpn")  # Keep download mode VPN!
+    reg.add_policy(
+        name="Direct App Rule",
+        match_type="process",
+        targets=["Connect.exe", "ConnectDetector.exe"],
+        outbound_remark="direct",
+        target_client="both",
+        enabled=True,
+        network="tcp,udp",
+    )
+
+    bm = BackupManager(tmp_path / "data" / "backups")
+    eng = SyncEngine(reg, bm, adapters=[v2, arman])
+    _bak, results = eng.sync_all("direct app policy")
+    assert all(r.success and r.verified for r in results)
+
+    # v2rayN: direct tcp,udp rule strictly BEFORE udp:443 block
+    row = v2._read_active_routing_row()
+    assert row is not None
+    rules = row[3]
+    pol_idx = next(i for i, r in enumerate(rules) if r.get("Remarks") == "VPNBypassManager Policy: Direct App Rule")
+    udp_idx = next(i for i, r in enumerate(rules) if str(r.get("Port")) == "443" and str(r.get("Network", "")).lower() == "udp")
+    assert rules[pol_idx]["OutboundTag"] == "direct"
+    assert rules[pol_idx]["Network"] == "tcp,udp"
+    assert pol_idx < udp_idx
+
+    # Arman VPN: merged cleanly into tun.programs even with download_mode == "vpn"
+    assert set(arman.read_bypass_programs()) >= {"connect.exe", "connectdetector.exe"}
+
+    # No false drift on re-check
+    _statuses, drifts = eng.get_all_statuses_and_drift()
+    assert drifts == []
+
+    # Route tester reports direct with zero warnings
+    dec = explain_route("Connect.exe", reg, profiles_by_client={"v2rayn": []})
+    assert dec.route == "direct"
+    assert dec.warnings == []
+

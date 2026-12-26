@@ -21,6 +21,7 @@ from vpn_bypass_manager.core.models import (
     ClientStatus,
     ClientSyncResult,
     DomainRule,
+    DownloadAppRule,
     utc_now_iso,
 )
 from vpn_bypass_manager.core.registry import DomainRegistry, atomic_write_json
@@ -118,6 +119,39 @@ class SyncEngine:
 
     # ── Status & Migration ─────────────────────────────────────────────────
 
+    def _apps_for_adapter(
+        self,
+        adapter: VpnClientAdapter,
+        effective_apps: list[DownloadAppRule],
+    ) -> list[DownloadAppRule]:
+        """Include always-on direct process policies in Arman VPN tun.programs.
+
+        v2rayN and PattN already inject those policies before udp:443 block via
+        ``routing_policies``, so only non-V2RayN process-capable adapters need them merged.
+        """
+        if isinstance(adapter, V2RayNAdapter) or not adapter.supports_process_bypass:
+            return effective_apps
+        merged = list(effective_apps)
+        seen = {a.exe_name.lower() for a in merged}
+        for pol in self.registry.enabled_policies(adapter.client_id):
+            if pol.match_type != "process" or pol.outbound_remark.strip().lower() != "direct":
+                continue
+            for target in pol.targets:
+                exe = Path(target.replace("\\", "/")).name
+                key = exe.lower()
+                if exe and key.endswith(".exe") and key not in seen:
+                    seen.add(key)
+                    merged.append(
+                        DownloadAppRule(
+                            exe_name=exe,
+                            display_name=pol.name,
+                            enabled=True,
+                            custom_path=target if (":/" in target or ":\\" in target) else "",
+                            is_builtin=False,
+                        )
+                    )
+        return merged
+
     def get_all_statuses_and_drift(self) -> tuple[list[ClientStatus], list[ClientDriftInfo]]:
         """Single-pass scan returning (statuses, drifts) without duplicating process/DB/API queries."""
         proc_snapshot = snapshot_running_processes()
@@ -153,16 +187,18 @@ class SyncEngine:
                     managed_domains=expected or managed,
                     process_snapshot=proc_snapshot,
                 )
+                adapter_apps = self._apps_for_adapter(adapter, effective_apps)
+                adapter_app_set = {a.exe_name.lower() for a in adapter_apps}
                 if adapter.supports_domain_bypass and st.installed:
                     configured_progs: set[str] = set()
                     if st.supports_process_bypass and hasattr(adapter, "read_bypass_programs"):
                         configured_progs = {p.lower() for p in adapter.read_bypass_programs()}
                         st.managed_download_app_count = sum(
-                            1 for name in effective_app_set if name in configured_progs
+                            1 for name in adapter_app_set if name in configured_progs
                         )
                         prev_apps = self.registry.get_managed_apps(adapter.client_id)
-                        if effective_app_set:
-                            st.download_in_sync = effective_app_set.issubset(configured_progs)
+                        if adapter_app_set:
+                            st.download_in_sync = adapter_app_set.issubset(configured_progs)
                         else:
                             st.download_in_sync = not bool(prev_apps & configured_progs)
                         bt_drift = False
@@ -196,8 +232,8 @@ class SyncEngine:
                         stale_apps: list[str] = []
                         if st.supports_process_bypass:
                             prev_apps = self.registry.get_managed_apps(adapter.client_id)
-                            missing_apps = sorted(effective_app_set - configured_progs)
-                            stale_apps = sorted((prev_apps - effective_app_set) & configured_progs)
+                            missing_apps = sorted(adapter_app_set - configured_progs)
+                            stale_apps = sorted((prev_apps - adapter_app_set) & configured_progs)
                         info = ClientDriftInfo(
                             client_id=adapter.client_id,
                             display_name=adapter.display_name,
@@ -443,12 +479,13 @@ class SyncEngine:
                     if isinstance(adapter, V2RayNAdapter)
                     else []
                 )
+                adapter_apps = self._apps_for_adapter(adapter, effective_apps)
                 try:
                     if isinstance(adapter, V2RayNAdapter):
                         res = adapter.apply_rules(
                             effective_domains,
                             prev_managed,
-                            download_apps=effective_apps,
+                            download_apps=adapter_apps,
                             previously_managed_apps=prev_apps,
                             route_bittorrent_direct=bt_direct,
                             previously_managed_bittorrent=prev_bt,
@@ -458,7 +495,7 @@ class SyncEngine:
                         res = adapter.apply_rules(
                             effective_domains,
                             prev_managed,
-                            download_apps=effective_apps,
+                            download_apps=adapter_apps,
                             previously_managed_apps=prev_apps,
                             route_bittorrent_direct=bt_direct,
                             previously_managed_bittorrent=prev_bt,
@@ -492,13 +529,13 @@ class SyncEngine:
                             d for d in expected_dom_set
                             if d not in claimed_doms and not any(d.endswith(f".{c}") for c in claimed_doms)
                         }
-                    expected_app_set = {a.exe_name.lower() for a in effective_apps}
+                    expected_app_set = {a.exe_name.lower() for a in adapter_apps}
                     self.registry.set_managed_tokens(
                         adapter.client_id, sorted(expected_dom_set)
                     )
                     if adapter.supports_process_bypass:
                         self.registry.set_managed_apps(
-                            adapter.client_id, [a.exe_name for a in effective_apps]
+                            adapter.client_id, [a.exe_name for a in adapter_apps]
                         )
                     supports_bt = adapter.client_id in ("v2rayn", "pattn")
                     self.registry.set_managed_bittorrent(

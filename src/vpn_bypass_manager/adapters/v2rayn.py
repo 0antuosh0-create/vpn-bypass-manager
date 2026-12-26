@@ -589,6 +589,8 @@ class V2RayNAdapter(VpnClientAdapter):
         remark = policy.outbound_remark.strip()
         if not remark:
             return ("missing", "نام سرور خروجی خالی است.")
+        if remark.lower() == "direct":
+            return ("ok", "مسیر مستقیم (Direct)")
         profs = self.list_available_profiles() if profiles is None else profiles
         matches = [p for p in profs if p.remarks == remark]
         if not matches:
@@ -1199,13 +1201,14 @@ class V2RayNAdapter(VpnClientAdapter):
                         f"هشدار سیاست «{pol.name}»: {detail} "
                         f"({self.display_name} ممکن است اولین سرور هم‌نام را انتخاب کند)."
                     )
+                out_tag = "direct" if pol.outbound_remark.strip().lower() == "direct" else pol.outbound_remark
                 if pol.match_type == "domain":
                     pol_dom_tokens = [f"domain:{t}" for t in pol.targets]
                     claimed_policy_domains.update(t.strip().lower() for t in pol.targets)
                     policy_rules_for_db.append(
                         {
                             "Id": _policy_rule_id(pol.id),
-                            "OutboundTag": pol.outbound_remark,
+                            "OutboundTag": out_tag,
                             "Domain": pol_dom_tokens,
                             "Enabled": True,
                             "Remarks": f"{MANAGED_POLICY_REMARK_PREFIX} {pol.name}",
@@ -1215,7 +1218,7 @@ class V2RayNAdapter(VpnClientAdapter):
                     policy_rules_for_db.append(
                         {
                             "Id": _policy_rule_id(pol.id),
-                            "OutboundTag": pol.outbound_remark,
+                            "OutboundTag": out_tag,
                             "Network": pol.network or "tcp,udp",
                             "Process": list(pol.targets),
                             "Enabled": True,

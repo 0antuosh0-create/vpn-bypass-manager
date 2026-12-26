@@ -830,6 +830,8 @@ class DomainsPage(QWidget):
         """Return (label, badge_kind, tooltip)."""
         if not pol.enabled:
             return ("غیرفعال", "neutral", "این سیاست غیرفعال است و اعمال نمی‌شود.")
+        if pol.outbound_remark.strip().lower() == "direct":
+            return ("مستقیم", "ok", "عبور مستقیم (بدون VPN) — پیش از مسدودسازی UDP/443")
         if not profiles_by_client or not any(profiles_by_client.values()):
             return ("بررسی‌نشده", "neutral", "فهرست سرورها از v2rayN/PattN هنوز خوانده نشده است.")
         clients = ("v2rayn", "pattn") if pol.target_client == "both" else (pol.target_client,)

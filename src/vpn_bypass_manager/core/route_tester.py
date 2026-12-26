@@ -166,8 +166,9 @@ def explain_route(
             if any(_process_matches(norm, t) for t in pol.targets):
                 if not pol.enabled:
                     continue
-                direct_hit = _direct_app_match(norm, registry)
-                warnings = _policy_warnings(pol, profs_map)
+                is_direct_pol = pol.outbound_remark.strip().lower() == "direct"
+                direct_hit = "" if is_direct_pol else _direct_app_match(norm, registry)
+                warnings = [] if is_direct_pol else _policy_warnings(pol, profs_map)
                 overlap_note = (
                     f"با «{direct_hit}» هم‌پوشانی دارد؛ اولویت با سیاست چندخروجی است."
                     if direct_hit
@@ -177,10 +178,10 @@ def explain_route(
                     query=raw,
                     normalized=norm,
                     kind="process",
-                    route="policy",
-                    route_label_fa=f"خروجی دوم ({pol.outbound_remark})",
+                    route="direct" if is_direct_pol else "policy",
+                    route_label_fa="مستقیم (Direct)" if is_direct_pol else f"خروجی دوم ({pol.outbound_remark})",
                     matched_rule=f"سیاست «{pol.name}»",
-                    client_note=client_labels.get(pol.target_client, pol.target_client),
+                    client_note="در حالت TUN (TCP و UDP)" if is_direct_pol else client_labels.get(pol.target_client, pol.target_client),
                     overlap_note=overlap_note,
                     warnings=warnings,
                 )
@@ -234,8 +235,9 @@ def explain_route(
         if any(_domain_matches(dom, t, True) for t in pol.targets):
             if not pol.enabled:
                 continue
-            direct_hit = _direct_domain_match(dom, registry)
-            warnings = _policy_warnings(pol, profs_map)
+            is_direct_pol = pol.outbound_remark.strip().lower() == "direct"
+            direct_hit = "" if is_direct_pol else _direct_domain_match(dom, registry)
+            warnings = [] if is_direct_pol else _policy_warnings(pol, profs_map)
             overlap_note = (
                 f"با «{direct_hit}» هم‌پوشانی دارد؛ اولویت با سیاست چندخروجی است."
                 if direct_hit
@@ -245,10 +247,10 @@ def explain_route(
                 query=raw,
                 normalized=dom,
                 kind="domain",
-                route="policy",
-                route_label_fa=f"خروجی دوم ({pol.outbound_remark})",
+                route="direct" if is_direct_pol else "policy",
+                route_label_fa="مستقیم (Direct)" if is_direct_pol else f"خروجی دوم ({pol.outbound_remark})",
                 matched_rule=f"سیاست «{pol.name}»",
-                client_note=client_labels.get(pol.target_client, pol.target_client),
+                client_note="بدون عبور از VPN" if is_direct_pol else client_labels.get(pol.target_client, pol.target_client),
                 overlap_note=overlap_note,
                 warnings=warnings,
             )
@@ -289,6 +291,8 @@ def explain_route(
 
 
 def _policy_warnings(pol: Any, profs_map: dict[str, list[ProfileSummary]]) -> list[str]:
+    if str(getattr(pol, "outbound_remark", "") or "").strip().lower() == "direct":
+        return []
     if not profs_map or not any(profs_map.values()):
         return []
     clients = ("v2rayn", "pattn") if pol.target_client == "both" else (pol.target_client,)
