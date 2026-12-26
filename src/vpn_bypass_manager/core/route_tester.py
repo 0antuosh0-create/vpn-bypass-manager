@@ -43,6 +43,8 @@ QUICK_PRESETS: dict[str, tuple[str, list[tuple[str, str]]]] = {
             ("whatsapp.net", "Meta / Muse"),
             ("oculuscdn.com", "Meta / Muse"),
             ("meta-agents-apps.workers.dev", "Meta / Muse"),
+            ("museai.com", "Meta / Muse"),
+            ("fburl.com", "Meta / Muse"),
         ],
     ),
     "iran": (

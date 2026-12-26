@@ -144,6 +144,8 @@ def test_meta_muse_preset_valid_and_routes_companions_consistently(tmp_path: Pat
         "whatsapp.net",
         "oculuscdn.com",
         "meta-agents-apps.workers.dev",
+        "museai.com",
+        "fburl.com",
     }
     preset_domains = [d for d, _lbl in entries]
     assert set(preset_domains) == expected_domains
@@ -165,6 +167,8 @@ def test_meta_muse_preset_valid_and_routes_companions_consistently(tmp_path: Pat
         "scontent.cdn.whatsapp.net",
         "static.oculuscdn.com",
         "app.meta-agents-apps.workers.dev",
+        "production.museai.com",
+        "l.fburl.com",
     ):
         dec = explain_route(probe, reg)
         assert dec.route == "policy", f"{probe} routed to {dec.route} instead of policy"
