@@ -11,6 +11,7 @@ from vpn_bypass_manager.adapters.arman_vpn import ArmanVpnAdapter
 from vpn_bypass_manager.adapters.base import VpnClientAdapter, snapshot_running_processes
 from vpn_bypass_manager.adapters.catalog import get_readonly_adapters
 from vpn_bypass_manager.adapters.pattn import PattNAdapter
+from vpn_bypass_manager.adapters.residential_vpn import ResidentialVpnAdapter
 from vpn_bypass_manager.adapters.v2rayn import V2RayNAdapter, _policy_rule_id
 from vpn_bypass_manager.core.backup_manager import BackupManager
 from vpn_bypass_manager.core.download_routing import compute_effective_rules
@@ -64,6 +65,7 @@ class SyncEngine:
             ArmanVpnAdapter(user_data_dir=arman_dir),
             V2RayNAdapter(v2rayn_dir=v2_dir),
             PattNAdapter(pattn_dir=pattn_dir),
+            ResidentialVpnAdapter(),
             *get_readonly_adapters(),
         ]
 

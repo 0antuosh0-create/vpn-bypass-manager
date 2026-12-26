@@ -76,6 +76,8 @@ def _match_client_to_tun(
         return True, ("inferred" if ambiguous_xray else "confirmed")
     if low_c == "arman_vpn" and "arman" in low_t:
         return True, "confirmed"
+    if low_c == "residential_vpn" and any(k in low_t for k in ("residential", "rvpn", "zeus")):
+        return True, "confirmed"
     if client.connected and (client.active_mode or "").upper() == "TUN":
         return True, "inferred"
     return False, "unknown"
@@ -174,22 +176,36 @@ def build_topology_snapshot(
         )
         edges.append(TopologyEdge("policy", "download_apps", "فرآیند", "direct", "confirmed", True))
 
-    # ── Column 2 (Mid-Right): Installed Supported VPN Clients ───────────────
-    supported_clients = [s for s in statuses if s.installed and s.supports_domain_bypass]
+    # ── Column 2 (Mid-Right): Installed Supported VPN Clients (+ active read-only TUN clients) ──
+    supported_clients = [
+        s for s in statuses
+        if s.installed and (
+            s.supports_domain_bypass
+            or (s.connected and (s.active_mode or "").upper() == "TUN")
+        )
+    ]
     connected_clients = [s for s in supported_clients if s.connected]
     for s in supported_clients:
         nid = f"client:{s.client_id}"
         c_status = "connected" if s.connected else ("warning" if s.restart_required else ("active" if s.running else "disconnected"))
         mode_str = s.active_mode or "—"
         sub = f"{mode_str} • {'متصل' if s.connected else ('در حال اجرا' if s.running else 'متوقف')}"
-        metric = "نیاز به ری‌استارت" if s.restart_required else ("همگام" if (s.in_sync and s.download_in_sync) else "ناهمگام")
+        if not s.supports_domain_bypass:
+            metric = "فقط‌خواندنی"
+        elif s.restart_required:
+            metric = "نیاز به ری‌استارت"
+        else:
+            metric = "همگام" if (s.in_sync and s.download_in_sync) else "ناهمگام"
         details = [
             ("وضعیت اتصال", "متصل" if s.connected else ("در حال اجرا" if s.running else "متوقف")),
             ("حالت مسیریابی", mode_str),
             ("پروفایل فعال", s.active_profile_name or "—"),
             ("دامنه‌های تحت مدیریت", fa_num(s.managed_rule_count)),
             ("برنامه‌های دانلود مستقیم", fa_num(s.managed_download_app_count)),
-            ("وضعیت همگام‌سازی", "همگام" if (s.in_sync and s.download_in_sync) else "ناهمگام"),
+            (
+                "وضعیت همگام‌سازی",
+                "فقط‌خواندنی" if not s.supports_domain_bypass else ("همگام" if (s.in_sync and s.download_in_sync) else "ناهمگام"),
+            ),
             ("دسترسی Administrator", "بله (نیازمند UAC برای ری‌استارت)" if s.elevated else "خیر"),
             ("مسیر پیکربندی", s.config_path or "—"),
         ]

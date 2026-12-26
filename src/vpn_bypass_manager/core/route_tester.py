@@ -23,6 +23,22 @@ QUICK_PRESETS: dict[str, tuple[str, list[tuple[str, str]]]] = {
             ("perplexity.ai", "هوش مصنوعی"),
         ],
     ),
+    "meta_muse": (
+        "Meta / Muse AI",
+        [
+            ("muse.ai", "Meta / Muse"),
+            ("meta.ai", "Meta / Muse"),
+            ("meta.com", "Meta / Muse"),
+            ("auth.meta.com", "Meta / Muse"),
+            ("accountscenter.meta.com", "Meta / Muse"),
+            ("facebook.com", "Meta / Muse"),
+            ("fbcdn.net", "Meta / Muse"),
+            ("metaaiusercontent.com", "Meta / Muse"),
+            ("ecto1usercontent.com", "Meta / Muse"),
+            ("cdninstagram.com", "Meta / Muse"),
+            ("fbsbx.com", "Meta / Muse"),
+        ],
+    ),
     "iran": (
         "بانکی و ایرانی",
         [
