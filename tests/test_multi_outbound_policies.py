@@ -922,3 +922,77 @@ def test_direct_builtin_outbound_process_policy_order_and_route_tester(tmp_path:
     assert dec.route == "direct"
     assert dec.warnings == []
 
+
+def test_v2rayn_resync_replaces_tagless_regenerated_direct_policy_without_duplicate(tmp_path: Path) -> None:
+    v2_dir = _make_fake_fork_install(tmp_path / "v2", [])
+    v2 = V2RayNAdapter(v2rayn_dir=v2_dir)
+    pol_procs = ["Connect.exe", "ConnectDetector.exe"]
+    # Simulate v2rayN regenerating binConfigs/config.json from guiNDB.db without ruleTag
+    bin_cfg = {
+        "outbounds": [{"tag": "proxy"}, {"tag": "direct"}, {"tag": "block"}],
+        "dns": {"servers": ["https://cloudflare-dns.com/dns-query"]},
+        "routing": {
+            "rules": [
+                {"type": "field", "outboundTag": "direct", "network": "tcp,udp", "process": pol_procs},
+                {"type": "field", "port": "443", "network": "udp", "outboundTag": "block"},
+                {"type": "field", "port": "0-65535", "outboundTag": "proxy"},
+            ]
+        },
+    }
+    policy_rules = [
+        {
+            "Id": "940000000000001abc123",
+            "OutboundTag": "direct",
+            "Network": "tcp,udp",
+            "Process": pol_procs,
+        }
+    ]
+    updated = v2._build_updated_bin_config(
+        bin_cfg=bin_cfg,
+        desired_tokens=[],
+        tokens_to_remove=set(),
+        desired_process_tokens=[],
+        apps_to_remove=set(),
+        route_bittorrent_direct=False,
+        previously_managed_bittorrent=False,
+        policy_rules=policy_rules,
+    )
+    rules = updated["routing"]["rules"]
+    matching = [r for r in rules if r.get("outboundTag") == "direct" and r.get("process") == pol_procs]
+    assert len(matching) == 1
+    assert matching[0]["ruleTag"] == "940000000000001abc123"
+    udp_idx = next(i for i, r in enumerate(rules) if str(r.get("port")) == "443" and str(r.get("network", "")).lower() == "udp")
+    assert rules.index(matching[0]) < udp_idx
+
+    # Also check tagless direct domain policy deduplication
+    bin_cfg_dom = {
+        "outbounds": [{"tag": "proxy"}, {"tag": "direct"}, {"tag": "block"}],
+        "dns": {"servers": ["https://cloudflare-dns.com/dns-query"]},
+        "routing": {
+            "rules": [
+                {"type": "field", "outboundTag": "direct", "domain": ["domain:example.org"]},
+                {"type": "field", "port": "0-65535", "outboundTag": "proxy"},
+            ]
+        },
+    }
+    dom_policy_rules = [
+        {"Id": "940000000000001def456", "OutboundTag": "direct", "Domain": ["domain:example.org"]}
+    ]
+    updated_dom = v2._build_updated_bin_config(
+        bin_cfg=bin_cfg_dom,
+        desired_tokens=[],
+        tokens_to_remove=set(),
+        desired_process_tokens=[],
+        apps_to_remove=set(),
+        route_bittorrent_direct=False,
+        previously_managed_bittorrent=False,
+        policy_rules=dom_policy_rules,
+    )
+    dom_matching = [
+        r for r in updated_dom["routing"]["rules"]
+        if r.get("outboundTag") == "direct" and r.get("domain") == ["domain:example.org"]
+    ]
+    assert len(dom_matching) == 1
+    assert dom_matching[0]["ruleTag"] == "940000000000001def456"
+
+
