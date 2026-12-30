@@ -135,6 +135,23 @@ def find_rule_conflict(
     return (None, "")
 
 
+def domain_entry_hint(normalized_domain: str) -> str:
+    """Return a non-blocking hint when a user enters a www.<domain> host.
+
+    Never mutates the input; simply reminds users that bare <domain> and sibling
+    subdomains won't be covered unless they enter <domain> instead.
+    """
+    dom = (normalized_domain or "").strip().lower()
+    if dom.startswith("www.") and len(dom.split(".")) >= 3:
+        bare = dom[4:]
+        if bare:
+            return (
+                f"نکته: فقط \u2066{dom}\u2069 پوشش داده می‌شود؛ "
+                f"برای شامل شدن \u2066{bare}\u2069 و سایر زیردامنه‌ها، \u2066{bare}\u2069 را وارد کنید."
+            )
+    return ""
+
+
 def parse_domain_batch(text: str) -> list[str]:
     """Split multi-line, tab, comma-separated, or semicolon-separated domain inputs, stripping comments."""
     results: list[str] = []

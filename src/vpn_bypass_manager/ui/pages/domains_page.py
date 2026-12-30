@@ -37,7 +37,7 @@ from vpn_bypass_manager.core.models import (
 )
 from vpn_bypass_manager.core.registry import DomainRegistry
 from vpn_bypass_manager.core.route_tester import QUICK_PRESETS, explain_route
-from vpn_bypass_manager.core.validator import normalize_and_validate_domain
+from vpn_bypass_manager.core.validator import domain_entry_hint, normalize_and_validate_domain
 from vpn_bypass_manager.ui import fa_num, stage_label_fa
 from vpn_bypass_manager.ui.widgets.components import (
     ABS_LEFT,
@@ -188,6 +188,7 @@ class DomainsPage(QWidget):
         self.quick_domain.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         self.quick_domain.setPlaceholderText("example.com")
         self.quick_domain.setAccessibleName("نام دامنه جدید")
+        self.quick_domain.textChanged.connect(self._update_quick_domain_hint)
         self.quick_domain.returnPressed.connect(self._on_quick_add)
 
         self.quick_label = QLineEdit()
@@ -207,6 +208,10 @@ class DomainsPage(QWidget):
         row1.addWidget(self.quick_sub)
         row1.addWidget(self.quick_add_btn)
         qp_lay.addLayout(row1)
+
+        self.quick_hint = make_rtl_label("", "WarningText", word_wrap=True)
+        self.quick_hint.hide()
+        qp_lay.addWidget(self.quick_hint)
 
         self.quick_error = make_rtl_label("", "ErrorText", word_wrap=True)
         self.quick_error.hide()
@@ -532,6 +537,19 @@ class DomainsPage(QWidget):
             return
         if 0 <= row < len(self._row_rule_ids):
             self._on_edit(self._row_rule_ids[row])
+
+    def _update_quick_domain_hint(self, text: str) -> None:
+        raw = (text or "").strip()
+        if not raw:
+            self.quick_hint.hide()
+            return
+        val = normalize_and_validate_domain(raw)
+        hint = domain_entry_hint(val.normalized) if val.valid else ""
+        if hint:
+            self.quick_hint.setText(hint)
+            self.quick_hint.show()
+        else:
+            self.quick_hint.hide()
 
     def _on_quick_add(self) -> None:
         self.quick_error.hide()

@@ -48,6 +48,7 @@ VPN Bypass Manager lets you manage **Arman VPN**, **v2rayN**, and **PattN** (Xra
 | **Arman VPN** | Yes (REST API / `config.json`) | Yes (`tun.programs` v2 objects) | Keeps `routing.region = ""` so unrelated sites stay on VPN; auto-migrates legacy string entries |
 | **v2rayN (Xray Core)** | Yes (`guiNDB.db` active profile) | Yes (process + BitTorrent rules) | Validated via `xray.exe run -test`; restart required for live reload |
 | **PattN (Aether / Xray Core)** | Yes (`guiNDB.db` active profile) | Yes (process + BitTorrent rules) | Supports `RuleVersion`/`FinalOutboundTag` schema; isolated from v2rayN when both are installed |
+| **Residential VPN** | Read-only detection | Read-only detection | Monitors Dual-TUN conflicts without modifying `sdk.db` or `settings.json` |
 | **Happ, Karing, Lantern, V2RayDAR, WireSock** | Read-only detection | Read-only detection | Detected accurately without modifying configs |
 
 ---
@@ -83,7 +84,7 @@ Open **Settings → Apps → Installed apps → VPN Bypass Manager → Uninstall
 
 ```text
 src/vpn_bypass_manager/
-├── app.py                   # Entry point, single-instance guard, --smoke-check
+├── app.py                   # Entry point, QLockFile single-instance guard, --smoke-check
 ├── adapters/                # Client integrations (base, arman_vpn, v2rayn, pattn, readonly)
 ├── core/                    # Registry, sync engine, backup manager, topology,
 │                            # discovery, traffic monitor, verifier, diagnostics

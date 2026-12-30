@@ -7,8 +7,18 @@ import sys
 import traceback
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QLockFile, Qt
 from PySide6.QtWidgets import QApplication, QLabel, QMessageBox
+
+
+def acquire_single_instance_lock(data_dir: Path) -> QLockFile | None:
+    """Acquire a stale-safe QLockFile in data_dir so two GUI instances cannot clobber registry.json."""
+    data_dir.mkdir(parents=True, exist_ok=True)
+    lock = QLockFile(str(data_dir / "vpn-bypass-manager.lock"))
+    lock.setStaleLockTime(30_000)
+    if lock.tryLock(0):
+        return lock
+    return None
 
 
 def _install_excepthook(logger: logging.Logger, show_dialogs: bool = True) -> None:
@@ -90,6 +100,25 @@ def main(data_dir: Path | None = None, argv: list[str] | None = None) -> int:
     app = QApplication.instance() or QApplication(qt_args)
     app.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
 
+    from vpn_bypass_manager.core.backup_manager import BackupManager
+    from vpn_bypass_manager.core.logger import setup_logger
+    from vpn_bypass_manager.core.registry import DomainRegistry, default_data_dir
+    from vpn_bypass_manager.core.sync_engine import SyncEngine
+    from vpn_bypass_manager.core.verifier import RoutingVerifier
+    from vpn_bypass_manager.ui.main_window import MainWindow
+    from vpn_bypass_manager.ui.theme import load_vazirmatn_font
+
+    lock_file: QLockFile | None = None
+    if not smoke_check:
+        lock_file = acquire_single_instance_lock(data_dir or default_data_dir())
+        if lock_file is None:
+            QMessageBox.information(
+                None,
+                "برنامه در حال اجراست",
+                "یک نمونه از مدیریت استثناهای VPN هم‌اکنون باز است.\nلطفاً آن را از سینی سیستم (System Tray) یا نوار وظیفه باز کنید.",
+            )
+            return 0
+
     startup = QLabel("در حال آماده‌سازی مدیریت استثناهای VPN…")
     startup.setWindowFlags(Qt.WindowType.SplashScreen)
     startup.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -97,14 +126,6 @@ def main(data_dir: Path | None = None, argv: list[str] | None = None) -> int:
     if not smoke_check:
         startup.show()
         app.processEvents()
-
-    from vpn_bypass_manager.core.backup_manager import BackupManager
-    from vpn_bypass_manager.core.logger import setup_logger
-    from vpn_bypass_manager.core.registry import DomainRegistry
-    from vpn_bypass_manager.core.sync_engine import SyncEngine
-    from vpn_bypass_manager.core.verifier import RoutingVerifier
-    from vpn_bypass_manager.ui.main_window import MainWindow
-    from vpn_bypass_manager.ui.theme import load_vazirmatn_font
 
     registry = DomainRegistry(data_dir=data_dir)
     logger = setup_logger(registry.data_dir / "logs")
@@ -144,3 +165,5 @@ def main(data_dir: Path | None = None, argv: list[str] | None = None) -> int:
     finally:
         sys.excepthook = prev_hook
         _close_logger_handlers(logger)
+        if lock_file is not None:
+            lock_file.unlock()

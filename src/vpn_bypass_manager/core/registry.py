@@ -91,7 +91,39 @@ class DomainRegistry:
         self.operations: list[OperationLogEntry] = []
         self.migrated_initial: bool = False
         self.load_warning: str = ""
+        self.external_conflict_warning: str = ""
+        self._disk_stat_key: tuple[int, int] | None = None
+        self._known_rule_ids: set[str] = set()
+        self._known_policy_ids: set[str] = set()
         self.load()
+
+    def _current_stat_key(self) -> tuple[int, int] | None:
+        try:
+            st = self.registry_path.stat()
+            return (int(st.st_mtime_ns), int(st.st_size))
+        except OSError:
+            return None
+
+    def _record_disk_state(self) -> None:
+        self._disk_stat_key = self._current_stat_key()
+        self._known_rule_ids = {r.id for r in self.rules}
+        self._known_policy_ids = {p.id for p in self.routing_policies}
+
+    def has_external_change(self) -> bool:
+        """Return True if registry.json on disk differs in (mtime_ns, size) from last load/save."""
+        with self._lock:
+            if self._disk_stat_key is None:
+                return self.registry_path.exists()
+            cur = self._current_stat_key()
+            return cur is not None and cur != self._disk_stat_key
+
+    def reload_if_changed(self) -> bool:
+        """Reload registry.json from disk if an external modification was detected."""
+        with self._lock:
+            if not self.has_external_change():
+                return False
+            self._load_locked()
+            return True
 
     def load(self) -> None:
         with self._lock:
@@ -109,6 +141,7 @@ class DomainRegistry:
             self.managed_bittorrent = {}
             self.operations = []
             self.migrated_initial = False
+            self._record_disk_state()
             return
 
         try:
@@ -137,6 +170,7 @@ class DomainRegistry:
             self.managed_bittorrent = {}
             self.operations = []
             self.migrated_initial = False
+            self._record_disk_state()
             return
 
         self.rules = [DomainRule.from_dict(r) for r in raw.get("rules", []) if isinstance(r, dict) and r.get("domain")]
@@ -180,6 +214,7 @@ class DomainRegistry:
             for op in raw.get("operations", [])
             if isinstance(op, dict) and op.get("timestamp")
         ]
+        self._record_disk_state()
 
     def to_dict(self) -> dict[str, Any]:
         with self._lock:
@@ -196,9 +231,72 @@ class DomainRegistry:
                 "operations": [op.to_dict() for op in self.operations[-200:]],
             }
 
+    def _merge_external_disk_additions(self) -> None:
+        """Preserve externally-added rules/policies and back up the external file before saving."""
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        ext_copy = self.registry_path.with_name(f"registry.external.{stamp}.json")
+        try:
+            shutil.copy2(self.registry_path, ext_copy)
+        except OSError:
+            pass
+        try:
+            raw = json.loads(self.registry_path.read_text(encoding="utf-8-sig"))
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            self.external_conflict_warning = (
+                f"فایل registry.json بیرون از برنامه تغییر کرده اما خواندن آن ناموفق بود "
+                f"(نسخه خارجی در {ext_copy.name} ذخیره شد): {exc}"
+            )
+            logger.warning("External registry.json conflict (unreadable): %s", exc)
+            raise RuntimeError(self.external_conflict_warning) from exc
+
+        if not isinstance(raw, dict):
+            return
+
+        merged_rules = 0
+        existing_doms = {r.domain.lower() for r in self.rules}
+        for item in raw.get("rules", []):
+            if not isinstance(item, dict) or not item.get("domain"):
+                continue
+            rid = str(item.get("id") or "")
+            dom = str(item.get("domain")).strip().lower()
+            if rid in self._known_rule_ids or dom in existing_doms:
+                continue
+            self.rules.append(DomainRule.from_dict(item))
+            existing_doms.add(dom)
+            merged_rules += 1
+
+        merged_policies = 0
+        existing_pids = {p.id for p in self.routing_policies}
+        raw_pols = raw.get("routing_policies", [])
+        for item in (raw_pols if isinstance(raw_pols, list) else []):
+            if not isinstance(item, dict) or not item.get("outbound_remark") or not item.get("targets"):
+                continue
+            pid = str(item.get("id") or "")
+            if pid in self._known_policy_ids or pid in existing_pids:
+                continue
+            self.routing_policies.append(RoutingPolicy.from_dict(item))
+            existing_pids.add(pid)
+            merged_policies += 1
+
+        self.external_conflict_warning = (
+            f"فایل registry.json بیرون از برنامه تغییر کرده بود؛ "
+            f"نسخه خارجی در {ext_copy.name} ذخیره شد و موارد جدید ادغام شدند "
+            f"({merged_rules} دامنه، {merged_policies} سیاست)."
+        )
+        logger.warning(
+            "External registry.json change detected; backed up to %s and merged %d rules / %d policies",
+            ext_copy.name,
+            merged_rules,
+            merged_policies,
+        )
+
     def save(self) -> None:
         with self._lock:
+            self.external_conflict_warning = ""
+            if self.has_external_change():
+                self._merge_external_disk_additions()
             atomic_write_json(self.registry_path, self.to_dict())
+            self._record_disk_state()
 
     def load_snapshot(self, raw: dict[str, Any]) -> None:
         """Restore registry state from a backup snapshot dictionary."""

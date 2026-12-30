@@ -979,9 +979,14 @@ class MainWindow(QMainWindow):
                 self._restart_banner_client_id = target.client_id
                 self.sync_banner_action_btn.setText(f"اعمال و راه‌اندازی مجدد {target.display_name}")
             names = "، ".join(d.display_name for d in restart_drifts)
+            uac_note = (
+                " (نیاز به تأیید UAC یا ری‌استارت دستی)"
+                if any(d.elevated for d in restart_drifts) and not self.registry.settings.auto_restart_v2rayn_uac
+                else ""
+            )
             self._show_sync_banner(
-                f"تغییرات ذخیره شدند — پس از پایان ویرایش‌ها، برای اعمال زنده روی {names} راه‌اندازی مجدد کنید.",
-                kind="info",
+                f"ذخیره شد — اما {names} هنوز با قوانین قبلی فعال است؛ برای اعمال زنده راه‌اندازی مجدد کنید{uac_note}.",
+                kind="warn",
                 show_restart_btn=bool(fork_restart),
             )
         elif self.sync_banner.isVisible() and self.sync_banner_action_btn.isVisible():
@@ -1090,14 +1095,14 @@ class MainWindow(QMainWindow):
             else:
                 self.tb_badge_wrap.addWidget(make_badge("دانلود: VPN", "info"))
             for s in supported:
-                if s.connected:
+                if s.restart_required:
+                    self.tb_badge_wrap.addWidget(make_badge(f"{s.display_name}: ذخیره (قدیمی)", "warn"))
+                elif s.connected:
                     self.tb_badge_wrap.addWidget(make_badge(f"{s.display_name}: متصل", "ok"))
                 elif s.running:
                     self.tb_badge_wrap.addWidget(make_badge(f"{s.display_name}: باز", "info"))
                 else:
                     self.tb_badge_wrap.addWidget(make_badge(f"{s.display_name}: متوقف", "neutral"))
-                if s.restart_required:
-                    self.tb_badge_wrap.addWidget(make_badge("ری‌استارت لازم", "warn"))
         connected_any = any(s.connected for s in supported)
 
         dot_state = "ok" if connected_any else "neutral"
@@ -1211,14 +1216,14 @@ class MainWindow(QMainWindow):
             self.sync_banner_action_btn.setText(f"اعمال و راه‌اندازی مجدد {first_name}")
             r_names = "، ".join(n for _, n in needs_fork_restart)
             self._show_sync_banner(
-                f"تغییرات ذخیره شدند — پس از پایان ویرایش‌ها، برای اعمال زنده روی {r_names} راه‌اندازی مجدد کنید.",
-                kind="info",
+                f"ذخیره شد — اما {r_names} هنوز با قوانین قبلی فعال است؛ برای اعمال زنده راه‌اندازی مجدد کنید.",
+                kind="warn",
                 show_restart_btn=True,
             )
             self.show_toast(
-                f"ذخیره شد — پس از پایان ویرایش‌ها، {r_names} را راه‌اندازی مجدد کنید.",
-                kind="info",
-                duration_ms=2800,
+                f"ذخیره شد — برای اعمال زنده، {r_names} را راه‌اندازی مجدد کنید.",
+                kind="warn",
+                duration_ms=3400,
             )
         elif results and not any_modified:
             self.sync_banner_action_btn.hide()

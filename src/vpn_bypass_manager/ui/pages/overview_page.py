@@ -325,27 +325,33 @@ class OverviewPage(QWidget):
                 f"{fa_num(enabled_apps)} برنامه آماده حالت مستقیم",
             )
 
-        all_synced = (
-            all(s.in_sync and s.download_in_sync for s in supported_installed)
-            if supported_installed
-            else True
-        )
-        synced_count = sum(1 for s in supported_installed if s.in_sync and s.download_in_sync)
+        restart_clients = [s for s in supported_installed if s.restart_required]
         if supported_installed:
+            synced_count = sum(1 for s in supported_installed if s.in_sync and s.download_in_sync and not s.restart_required)
+            all_synced = synced_count == len(supported_installed)
+            if restart_clients and all(s.in_sync and s.download_in_sync for s in supported_installed):
+                sync_sub = "ذخیره شد — هسته هنوز با قوانین قبلی فعال است"
+            elif all_synced:
+                sync_sub = "همه کلاینت‌ها همگام و فعال هستند"
+            else:
+                sync_sub = "نیاز به همگام‌سازی"
             self._m_sync.set_value(
                 f"{fa_num(synced_count)} از {fa_num(len(supported_installed))}",
                 "ok" if all_synced else "warn",
-                "همه کلاینت‌ها همگام هستند" if all_synced else "نیاز به همگام‌سازی",
+                sync_sub,
             )
         else:
             self._m_sync.set_value("—", "neutral", "کلاینت پشتیبانی‌شده یافت نشد")
 
-        restart_clients = [s for s in supported_installed if s.restart_required]
         if restart_clients:
+            r_names = "، ".join(
+                f"{s.display_name} (UAC)" if s.elevated else s.display_name
+                for s in restart_clients
+            )
             self._m_restart.set_value(
                 "لازم است",
                 "warn",
-                "، ".join(s.display_name for s in restart_clients),
+                f"{r_names} — قوانین قبلی هنوز فعال هستند",
             )
         else:
             self._m_restart.set_value("نیاز نیست", "ok", "هسته‌های فعال به‌روز هستند")
