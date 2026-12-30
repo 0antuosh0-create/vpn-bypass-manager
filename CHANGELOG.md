@@ -2,6 +2,22 @@
 
 All notable changes to **VPN Bypass Manager** are documented in this file.
 
+## [1.0.6] — 2026-12-31
+
+### Fixed
+- **Test & Smoke-Check Isolation (`app.py`, `tests/test_ux_soak_stress.py`, `scripts/benchmark_suite.py`):** `--smoke-check` now runs strictly in an isolated `TemporaryDirectory` with `adapters=[]`, `auto_sync=False`, and `auto_sync_on_startup=False` so packaged EXE smoke checks can never touch `%LOCALAPPDATA%\VPNBypassManager` or live VPN client configs. Isolated soak and benchmark suites similarly (`adapters=[]`).
+- **Shutdown Guards (`ui/main_window.py`):** Prevented `MainWindow._scan_complete()` from spawning `auto_sync_on_startup` while closing, and suppressed modal dialogs during shutdown while still unlocking buttons cleanly.
+- **Xray `binConfigs/config.json` `ruleTag` Tracking & Orphan Detection (`adapters/v2rayn.py`):** Tagged managed direct domain, download-app, and BitTorrent rules with `ruleTag` so drifted orphans are cleaned up reliably even without `managed_*` state; ignored cosmetic `ruleTag` differences during semantic comparison to avoid spurious writes/restart nags on v2rayN-regenerated files; flagged orphaned managed policy `ruleTag`s left behind after disable/delete.
+- **Failed-Verification Audit Logging (`core/sync_engine.py`):** Included `any_verify_fail` in `record_operation()` so failed post-sync verifications with zero `modified_files` are logged instead of dropped.
+- **64-Bit Win32 Handles & Sleep/Resume Deltas (`adapters/base.py`, `adapters/elevation.py`, `core/traffic_monitor.py`):** Added explicit `restype = ctypes.c_void_p` and `argtypes` to `OpenProcess`/`GetProcessTimes`/`QueryFullProcessImageNameW`/`CloseHandle`; reset `TrafficMonitor` baseline deltas when `dt > 30.0s`.
+- **Verifier Parser & Case-Insensitive Matching (`core/verifier.py`):** Stopped `route print -4` active-route parsing at `Persistent Routes:` and lowercased Arman live connection target matching.
+
+### Security & Hygiene
+- Resolved absolute `SystemRoot\System32` paths via `system_exe()` for `tasklist.exe`, `sc.exe`, `taskkill.exe`, `ipconfig.exe`, `route.exe`, and `powershell.exe`.
+- Enforced `scheme == "http"` alongside loopback host checks on Arman VPN local API calls (`adapters/arman_vpn.py`).
+- Redacted `Exception` objects in `RedactingFilter.filter()` (`core/logger.py`).
+- Cleaned unused imports/variables and added 10 regression tests (`tests/test_audit_v105_fixes.py`).
+
 ## [1.0.5] — 2026-12-30
 
 ### Added
