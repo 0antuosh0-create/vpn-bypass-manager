@@ -58,13 +58,13 @@
 
 ### روش اول: نصاب ویندوز (پیشنهادی)
 
-۱. فایل‌های **`VPNBypassManager-Setup-1.0.4.exe`** و **`SHA256SUMS.txt`** را از [آخرین نسخه منتشرشده](https://github.com/0antuosh0-create/vpn-bypass-manager/releases/latest) دریافت کنید.
+۱. فایل‌های **`VPNBypassManager-Setup-1.0.5.exe`** و **`SHA256SUMS.txt`** را از [آخرین نسخه منتشرشده](https://github.com/0antuosh0-create/vpn-bypass-manager/releases/latest) دریافت کنید.
 ۲. هش SHA-256 فایل را در PowerShell بررسی کنید:
 
 </div>
 
 ```powershell
-Get-FileHash .\VPNBypassManager-Setup-1.0.4.exe -Algorithm SHA256
+Get-FileHash .\VPNBypassManager-Setup-1.0.5.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
@@ -75,7 +75,7 @@ Get-Content .\SHA256SUMS.txt
 
 ### روش دوم: نسخه قابل حمل (Portable ZIP)
 
-فایل **`VPNBypassManager-Portable-1.0.4.zip`** را دانلود و هش SHA-256 آن را با `SHA256SUMS.txt` تطبیق دهید، سپس در پوشه‌ای دلخواه استخراج و `VPNBypassManager.exe` را اجرا کنید.
+فایل **`VPNBypassManager-Portable-1.0.5.zip`** را دانلود و هش SHA-256 آن را با `SHA256SUMS.txt` تطبیق دهید، سپس در پوشه‌ای دلخواه استخراج و `VPNBypassManager.exe` را اجرا کنید.
 
 > **نکته درباره Windows SmartScreen:** نسخه‌های عمومی این پروژه متن‌باز فعلاً **بدون امضای دیجیتال** (OV/EV) منتشر می‌شوند. ممکن است ویندوز هنگام نخستین اجرا هشدار *Unknown publisher* نمایش دهد. می‌توانید صحت فایل را با `SHA256SUMS.txt` و لاگ‌های GitHub Actions بررسی کنید یا مستقیماً از سورس بسازید.
 

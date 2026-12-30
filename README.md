@@ -57,11 +57,11 @@ VPN Bypass Manager lets you manage **Arman VPN**, **v2rayN**, and **PattN** (Xra
 
 ### Option 1: Windows Installer (Recommended)
 
-1. Download **`VPNBypassManager-Setup-1.0.4.exe`** and **`SHA256SUMS.txt`** from the [latest release](https://github.com/0antuosh0-create/vpn-bypass-manager/releases/latest).
+1. Download **`VPNBypassManager-Setup-1.0.5.exe`** and **`SHA256SUMS.txt`** from the [latest release](https://github.com/0antuosh0-create/vpn-bypass-manager/releases/latest).
 2. Verify the SHA-256 checksum in PowerShell:
 
    ```powershell
-   Get-FileHash .\VPNBypassManager-Setup-1.0.4.exe -Algorithm SHA256
+   Get-FileHash .\VPNBypassManager-Setup-1.0.5.exe -Algorithm SHA256
    Get-Content .\SHA256SUMS.txt
    ```
 
@@ -70,7 +70,7 @@ VPN Bypass Manager lets you manage **Arman VPN**, **v2rayN**, and **PattN** (Xra
 
 ### Option 2: Portable ZIP
 
-Download **`VPNBypassManager-Portable-1.0.4.zip`**, verify its SHA-256 hash against `SHA256SUMS.txt`, extract anywhere, and run `VPNBypassManager.exe`.
+Download **`VPNBypassManager-Portable-1.0.5.zip`**, verify its SHA-256 hash against `SHA256SUMS.txt`, extract anywhere, and run `VPNBypassManager.exe`.
 
 > **Windows SmartScreen Note:** Public open-source builds are currently **unsigned** (no OV/EV code-signing certificate). Windows SmartScreen may display an *"Unknown publisher"* prompt on first launch. You can verify the release checksum against `SHA256SUMS.txt`, inspect the GitHub Actions workflow logs, or build directly from source below.
 
