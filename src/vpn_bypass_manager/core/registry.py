@@ -239,10 +239,11 @@ class DomainRegistry:
     # ── User Domain Rules CRUD ─────────────────────────────────────────────
 
     def get_rule(self, rule_id: str) -> DomainRule | None:
-        for rule in self.rules:
-            if rule.id == rule_id:
-                return rule
-        return None
+        with self._lock:
+            for rule in self.rules:
+                if rule.id == rule_id:
+                    return rule
+            return None
 
     def add_rule(
         self,

@@ -73,7 +73,10 @@ class _VerifyWorker(QThread):
         self.check_live = check_live
 
     def run(self) -> None:
-        out = self.verifier.verify_rules_batch(self.rules, check_live_route=self.check_live)
+        try:
+            out = self.verifier.verify_rules_batch(self.rules, check_live_route=self.check_live)
+        except Exception:
+            out = {}
         self.finished_rules.emit(out)
 
 
@@ -84,10 +87,16 @@ class _NetSummaryWorker(QThread):
     finished_metadata = Signal(dict)
 
     def run(self) -> None:
-        self.finished_summary.emit(get_system_dns_and_ipv6_summary())
-        meta = query_windows_adapter_metadata(timeout_s=4.0)
-        if meta:
-            self.finished_metadata.emit(meta)
+        try:
+            self.finished_summary.emit(get_system_dns_and_ipv6_summary())
+        except Exception:
+            self.finished_summary.emit({"dns_servers": [], "has_ipv6_default_route": False, "ipv4_default_interfaces": []})
+        try:
+            meta = query_windows_adapter_metadata(timeout_s=4.0)
+            if meta:
+                self.finished_metadata.emit(meta)
+        except Exception:
+            pass
 
 
 class _RefreshWorker(QThread):
@@ -1338,7 +1347,11 @@ class MainWindow(QMainWindow):
     def _on_restore_finished(
         self, ok: bool, msg: str, statuses: list[ClientStatus]
     ) -> None:
-        self._apply_statuses(statuses)
+        self.backups_page.btn_undo.setEnabled(True)
+        if statuses:
+            self._apply_statuses(statuses)
+        else:
+            self._update_topbar(self._last_statuses)
         self.domains_page.refresh_table()
         if ok:
             self._show_sync_banner("بازیابی نسخه پشتیبان انجام شد.", kind="ok")

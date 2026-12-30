@@ -1016,7 +1016,7 @@ class PolicyDialog(QDialog):
             tok = line.strip()
             if not tok:
                 continue
-            # Never split drive paths (e.g., E:\MovedFromC\god, please\app.exe) on commas
+            # Never split drive paths (e.g., C:\Apps\My Folder, v2\app.exe) on commas
             if ":/" in tok or ":\\" in tok:
                 out.append(tok)
             else:

@@ -661,6 +661,70 @@ class V2RayNAdapter(VpnClientAdapter):
                 out.add((pid, int(st) if st is not None else 0))
         return frozenset(out)
 
+    def _has_stale_policy_in_bin_config(
+        self,
+        active_row: tuple[str, str, int, list[dict[str, Any]]] | None,
+        bin_cfg: dict[str, Any],
+    ) -> bool:
+        """Return True if an enabled managed policy in guiNDB.db differs from binConfigs/config.json."""
+        if not active_row:
+            return False
+        db_policies = [
+            r for r in active_row[3]
+            if isinstance(r, dict) and _is_managed_policy_rule(r) and r.get("Enabled", True)
+        ]
+        if not db_policies:
+            return False
+        routing_obj = bin_cfg.get("routing") if isinstance(bin_cfg.get("routing"), dict) else {}
+        bin_rules = [r for r in (routing_obj.get("rules") or []) if isinstance(r, dict)]
+        outbounds = {
+            str(o.get("tag") or "")
+            for o in (bin_cfg.get("outbounds") or [])
+            if isinstance(o, dict) and o.get("tag")
+        }
+
+        def _tag_matches(bin_ot: str, db_ot: str) -> bool:
+            if bin_ot == db_ot:
+                return True
+            return db_ot != "direct" and bin_ot.endswith(f"-proxy-{db_ot}")
+
+        for pol in db_policies:
+            db_ot = str(pol.get("OutboundTag") or "").strip()
+            if not db_ot:
+                continue
+            # Only flag staleness if the target outbound exists in binConfigs/config.json OR is a direct policy
+            # (or if a previously active rule for this outboundTag still exists with different domains/procs)
+            pol_id = str(pol.get("Id") or "")
+            if db_ot == "direct":
+                if "direct" not in outbounds:
+                    continue
+            else:
+                has_outbound = any(_tag_matches(tag, db_ot) for tag in outbounds)
+                if not has_outbound:
+                    # Outbound isn't generated in config.json yet -> restart genuinely required
+                    return True
+            db_doms = tuple(sorted(str(d).strip().lower() for d in (pol.get("Domain") or [])))
+            db_procs = tuple(sorted(str(p).strip().lower() for p in (pol.get("Process") or [])))
+            matched = False
+            for br in bin_rules:
+                br_ot = str(br.get("outboundTag") or "").strip()
+                br_tag = str(br.get("ruleTag") or "")
+                if not _tag_matches(br_ot, db_ot):
+                    continue
+                if pol_id and br_tag and br_tag != pol_id:
+                    continue
+                br_doms = tuple(sorted(str(d).strip().lower() for d in (br.get("domain") or [])))
+                br_procs = tuple(sorted(str(p).strip().lower() for p in (br.get("process") or [])))
+                if db_doms and br_doms == db_doms and not br_procs:
+                    matched = True
+                    break
+                if db_procs and br_procs == db_procs and not br_doms:
+                    matched = True
+                    break
+            if not matched:
+                return True
+        return False
+
     def _is_core_still_dirty(
         self,
         process_snapshot: dict[str, list[int]] | None = None,
@@ -796,12 +860,17 @@ class V2RayNAdapter(VpnClientAdapter):
                             f"تغییرات اخیر در فایل‌های {self.display_name} ذخیره شده‌اند؛ پس از پایان ویرایش‌ها، برای اعمال زنده راه‌اندازی مجدد کنید."
                         )
                     else:
-                        # Content-based check for process rules written earlier (ignores mtime & unrelated DB writes)
+                        # Content-based check for process & managed policy rules (ignores mtime & unrelated DB writes)
                         db_procs = {p.lower() for p in self.read_bypass_programs()}
                         if db_procs and not db_procs.issubset(bin_procs):
                             restart_required = True
                             warnings.append(
                                 f"قوانین برنامه‌های دانلود در پایگاه داده {self.display_name} با config.json فعلی متفاوت است؛ برای اعمال زنده راه‌اندازی مجدد کنید."
+                            )
+                        elif self._has_stale_policy_in_bin_config(active_row, bin_cfg):
+                            restart_required = True
+                            warnings.append(
+                                f"سیاست‌های چندخروجی در پایگاه داده {self.display_name} با config.json فعلی متفاوت است؛ برای اعمال زنده راه‌اندازی مجدد کنید."
                             )
             elif not v2_running:
                 self._dirty_core_snapshot = None

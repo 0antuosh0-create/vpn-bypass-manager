@@ -467,6 +467,7 @@ class SyncEngine:
 
         results: list[ClientSyncResult] = []
         any_fail = False
+        any_verify_fail = False
         any_ok = False
 
         try:
@@ -515,7 +516,6 @@ class SyncEngine:
                     )
 
                 if res.success and not res.skipped:
-                    any_ok = True
                     expected_dom_set = {r.domain for r in effective_domains}
                     expected_pol_ids: set[str] | None = None
                     if isinstance(adapter, V2RayNAdapter):
@@ -530,19 +530,10 @@ class SyncEngine:
                             if d not in claimed_doms and not any(d.endswith(f".{c}") for c in claimed_doms)
                         }
                     expected_app_set = {a.exe_name.lower() for a in adapter_apps}
-                    self.registry.set_managed_tokens(
-                        adapter.client_id, sorted(expected_dom_set)
-                    )
-                    if adapter.supports_process_bypass:
-                        self.registry.set_managed_apps(
-                            adapter.client_id, [a.exe_name for a in adapter_apps]
-                        )
                     supports_bt = adapter.client_id in ("v2rayn", "pattn")
-                    self.registry.set_managed_bittorrent(
-                        adapter.client_id,
-                        bt_direct and supports_bt,
-                    )
-                    # Post-sync verification
+                    # Post-sync verification BEFORE updating managed_* tracking so unverified state
+                    # never masks drift or reports a false "success".
+                    ver_ok = False
                     try:
                         expected_bt_flag = (bt_direct and supports_bt) if supports_bt else None
                         ver_ok, ver_msg = self.verify_client_sync(
@@ -559,6 +550,23 @@ class SyncEngine:
                     except Exception as ver_exc:
                         res.verified = False
                         res.verification_summary = str(ver_exc)
+                        res.warnings.append(f"خطا در بررسی پس از همگام‌سازی: {ver_exc}")
+
+                    if ver_ok:
+                        any_ok = True
+                        self.registry.set_managed_tokens(
+                            adapter.client_id, sorted(expected_dom_set)
+                        )
+                        if adapter.supports_process_bypass:
+                            self.registry.set_managed_apps(
+                                adapter.client_id, [a.exe_name for a in adapter_apps]
+                            )
+                        self.registry.set_managed_bittorrent(
+                            adapter.client_id,
+                            bt_direct and supports_bt,
+                        )
+                    else:
+                        any_verify_fail = True
                 elif not res.success and not res.skipped:
                     any_fail = True
                     if backup_record:
@@ -577,9 +585,9 @@ class SyncEngine:
 
         all_results = results + skipped_results
         skipped_failed = any(not r.success for r in skipped_results)
-        if (any_fail or skipped_failed) and any_ok:
+        if (any_fail or skipped_failed or any_verify_fail) and any_ok:
             status_str = "partial"
-        elif any_fail or skipped_failed:
+        elif any_fail or skipped_failed or any_verify_fail:
             status_str = "failed"
         else:
             status_str = "success"
