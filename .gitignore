@@ -1,8 +1,10 @@
 # Build & packaging outputs
 build/
+build-*/
 dist/
 dist-*/
 installer_output/
+installer_output*/
 *.egg-info/
 *.spec.bak
 

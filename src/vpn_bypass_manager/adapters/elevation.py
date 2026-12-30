@@ -12,7 +12,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from vpn_bypass_manager.adapters.base import find_running_pids
+from vpn_bypass_manager.adapters.base import find_running_pids, system_exe
 from vpn_bypass_manager.core.registry import atomic_write_json
 
 logger = logging.getLogger("vpn_bypass_manager.elevation")
@@ -32,7 +32,17 @@ def _get_process_executable_path(pid: int) -> str:
     """Return full executable path for a PID using QueryFullProcessImageNameW (best-effort)."""
     PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
     try:
-        kernel32 = ctypes.windll.kernel32
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+        kernel32.QueryFullProcessImageNameW.restype = ctypes.c_int
+        kernel32.QueryFullProcessImageNameW.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_uint32,
+            ctypes.c_wchar_p,
+            ctypes.POINTER(ctypes.c_ulong),
+        ]
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
         handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
         if not handle:
             return ""
@@ -163,9 +173,10 @@ def restart_v2rayn_elevated_worker(
         if (p := _get_process_executable_path(pid).lower()) == "" or p.startswith(dir_prefix)
     }
 
+    taskkill_exe = system_exe("taskkill.exe")
     for pid in old_v2_pids:
         subprocess.run(
-            ["taskkill", "/PID", str(pid), "/T"],
+            [taskkill_exe, "/PID", str(pid), "/T"],
             capture_output=True,
             timeout=6,
             creationflags=creationflags,
@@ -193,7 +204,7 @@ def restart_v2rayn_elevated_worker(
             if img.lower() != exe_low and not path:
                 continue
             subprocess.run(
-                ["taskkill", "/PID", str(pid), "/F"],
+                [taskkill_exe, "/PID", str(pid), "/F"],
                 capture_output=True,
                 timeout=6,
                 creationflags=creationflags,

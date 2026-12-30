@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
-    QLabel,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -304,9 +303,9 @@ class LogsPage(QWidget):
         if level == "ALL":
             shown = self._raw_log_lines
         elif level == "ERROR":
-            shown = [l for l in self._raw_log_lines if "[ERROR]" in l or "[CRITICAL]" in l]
+            shown = [line for line in self._raw_log_lines if "[ERROR]" in line or "[CRITICAL]" in line]
         else:
-            shown = [l for l in self._raw_log_lines if f"[{level}]" in l]
+            shown = [line for line in self._raw_log_lines if f"[{level}]" in line]
         self.log_viewer.setPlainText("\n".join(shown))
         if shown:
             sb = self.log_viewer.verticalScrollBar()

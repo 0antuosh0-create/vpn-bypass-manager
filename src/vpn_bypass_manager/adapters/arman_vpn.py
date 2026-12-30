@@ -139,10 +139,11 @@ class ArmanVpnAdapter(VpnClientAdapter):
         if cfg is None and not self.api_base_override:
             cfg = self._read_config_disk()
         url = f"{self._get_api_base(cfg)}{endpoint}"
-        host = (urlparse(url).hostname or "").lower()
-        if host not in ("127.0.0.1", "localhost", "::1"):
-            self._last_api_error = "آدرس API محلی غیر-loopback رد شد."
-            logger.warning("Refused to send Arman VPN local token to non-loopback host: %s", host)
+        parsed_url = urlparse(url)
+        host = (parsed_url.hostname or "").lower()
+        if parsed_url.scheme.lower() != "http" or host not in ("127.0.0.1", "localhost", "::1"):
+            self._last_api_error = "آدرس API محلی غیر-loopback یا غیر-HTTP رد شد."
+            logger.warning("Refused to send Arman VPN local token to unsafe URL: %s://%s", parsed_url.scheme, host)
             return None
         headers = {"X-Local-Token": token}
         data = None

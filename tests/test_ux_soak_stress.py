@@ -161,7 +161,7 @@ def test_heavy_soak_stress_latency_memory_and_threads(tmp_path: Path) -> None:
     reg.add_rule("ems.sbu.ac.ir", True, "uni")
     reg.set_download_mode("direct")
     bm = BackupManager(reg.data_dir)
-    se = SyncEngine(reg, bm)
+    se = SyncEngine(reg, bm, adapters=[])
     vf = RoutingVerifier(se)
 
     win = MainWindow(reg, bm, se, vf, font_family=font, allow_auto_wizard=False)

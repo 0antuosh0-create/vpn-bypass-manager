@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
 import ctypes
-from ctypes import wintypes
+import os
 import subprocess
+from abc import ABC, abstractmethod
+from ctypes import wintypes
 from pathlib import Path
 
 from vpn_bypass_manager.core.models import (
@@ -16,6 +17,13 @@ from vpn_bypass_manager.core.models import (
     DomainVerifyResult,
     DownloadAppRule,
 )
+
+
+def system_exe(name: str, sub_path: str = "") -> str:
+    """Resolve a Windows system executable under SystemRoot\\System32 to avoid PATH/CWD hijacking."""
+    sys_root = Path(os.environ.get("SystemRoot") or r"C:\Windows")
+    candidate = sys_root / "System32" / sub_path / name if sub_path else sys_root / "System32" / name
+    return str(candidate) if candidate.is_file() else name
 
 _PROCESS_QUERY_INFORMATION = 0x0400
 _PROCESS_VM_READ = 0x0010
@@ -82,7 +90,7 @@ def snapshot_running_processes() -> dict[str, list[int]]:
         try:
             creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             res = subprocess.run(
-                ["tasklist", "/FO", "CSV", "/NH"],
+                [system_exe("tasklist.exe"), "/FO", "CSV", "/NH"],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -124,7 +132,18 @@ def get_process_start_time(pid: int) -> float | None:
     """Return process creation time as a Unix epoch float using GetProcessTimes (best-effort)."""
     PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
     try:
-        kernel32 = ctypes.windll.kernel32
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.GetProcessTimes.restype = wintypes.BOOL
+        kernel32.GetProcessTimes.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(wintypes.FILETIME),
+            ctypes.POINTER(wintypes.FILETIME),
+            ctypes.POINTER(wintypes.FILETIME),
+            ctypes.POINTER(wintypes.FILETIME),
+        ]
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
         handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
         if not handle:
             return None
@@ -199,7 +218,7 @@ def is_service_running(service_name: str) -> bool:
         try:
             creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             res = subprocess.run(
-                ["sc", "query", service_name],
+                [system_exe("sc.exe"), "query", service_name],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",

@@ -9,7 +9,7 @@ import ssl
 import subprocess
 
 from vpn_bypass_manager.adapters.arman_vpn import ArmanVpnAdapter
-from vpn_bypass_manager.adapters.base import snapshot_running_processes
+from vpn_bypass_manager.adapters.base import snapshot_running_processes, system_exe
 from vpn_bypass_manager.core.models import (
     DomainRule,
     DomainVerifyResult,
@@ -63,7 +63,7 @@ def _get_direct_wifi_or_eth_ip() -> str:
             "Select-Object -ExpandProperty IPAddress"
         )
         res = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", cmd],
+            [system_exe("powershell.exe", r"WindowsPowerShell\v1.0"), "-NoProfile", "-Command", cmd],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -106,7 +106,7 @@ def _get_process_sockets_for_port(process_name: str, port: int = 443) -> list[tu
             "Select-Object LocalAddress, RemoteAddress | ConvertTo-Json -Compress }"
         )
         res = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", cmd],
+            [system_exe("powershell.exe", r"WindowsPowerShell\v1.0"), "-NoProfile", "-Command", cmd],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -136,7 +136,7 @@ def _parse_ipconfig_dns_and_routes() -> dict[str, object] | None:
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
         ip_res = subprocess.run(
-            ["ipconfig", "/all"],
+            [system_exe("ipconfig.exe"), "/all"],
             capture_output=True,
             text=True,
             timeout=3,
@@ -145,7 +145,7 @@ def _parse_ipconfig_dns_and_routes() -> dict[str, object] | None:
             creationflags=creationflags,
         )
         rt_res = subprocess.run(
-            ["route", "print", "-4"],
+            [system_exe("route.exe"), "print", "-4"],
             capture_output=True,
             text=True,
             timeout=3,
@@ -154,7 +154,7 @@ def _parse_ipconfig_dns_and_routes() -> dict[str, object] | None:
             creationflags=creationflags,
         )
         rt6_res = subprocess.run(
-            ["route", "print", "-6"],
+            [system_exe("route.exe"), "print", "-6"],
             capture_output=True,
             text=True,
             timeout=3,
@@ -223,6 +223,8 @@ def _parse_ipconfig_dns_and_routes() -> dict[str, object] | None:
         ("128.0.0.0", "128.0.0.0"): "128.0.0.0/1",
     }
     for line in rt_res.stdout.splitlines():
+        if line.strip().lower().startswith("persistent routes"):
+            break
         parts = line.split()
         if len(parts) >= 4:
             prefix = split_v4_masks.get((parts[0], parts[1]))
@@ -278,7 +280,7 @@ def get_system_dns_and_ipv6_summary() -> dict[str, object]:
             "@{ dns = @($dns); r4 = @($r4); r6 = @($r6) } | ConvertTo-Json -Depth 4 -Compress"
         )
         res = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", cmd],
+            [system_exe("powershell.exe", r"WindowsPowerShell\v1.0"), "-NoProfile", "-Command", cmd],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -383,8 +385,9 @@ class RoutingVerifier:
 
             conns = adapter.get_active_connections()
             matched_conn = None
+            target_prefix = f"{rule.domain.lower()}:"
             for c in reversed(conns):
-                if str(c.get("target", "")).startswith(f"{rule.domain}:"):
+                if str(c.get("target", "")).lower().startswith(target_prefix):
                     matched_conn = c
                     break
 

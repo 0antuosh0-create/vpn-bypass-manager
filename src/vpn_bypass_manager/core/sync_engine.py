@@ -159,7 +159,6 @@ class SyncEngine:
             self.registry.rules, self.registry.download_routing
         )
         effective_domain_set = {r.domain for r in effective_domains}
-        effective_app_set = {a.exe_name.lower() for a in effective_apps}
         disabled_clients = set(self.registry.settings.disabled_clients)
 
         statuses: list[ClientStatus] = []
@@ -599,7 +598,7 @@ class SyncEngine:
                 pass
 
         any_modified = any(bool(r.modified_files) for r in results)
-        if any_modified or any_fail or skipped_failed:
+        if any_modified or any_fail or skipped_failed or any_verify_fail:
             self.registry.record_operation(
                 action="sync",
                 status=status_str,

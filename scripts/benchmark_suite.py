@@ -94,7 +94,7 @@ def run_benchmarks() -> dict:
         font_family = load_vazirmatn_font(app)
 
         bm = BackupManager(data_dir)
-        se = SyncEngine(reg, bm)
+        se = SyncEngine(reg, bm, adapters=[])
         vf = RoutingVerifier(se)
 
         rss_before_ui = proc.memory_info().rss / (1024 * 1024)
@@ -130,8 +130,10 @@ def run_benchmarks() -> dict:
         results["idle_cpu_percent_2s"] = round(proc.cpu_percent(interval=None), 2)
         results["idle_threads"] = proc.num_threads()
 
-        # 7. Warm UI rebuild
+        # 7. Warm UI rebuild (graceful shutdown first so QThreads never get destroyed while running)
         c0 = time.perf_counter()
+        win.prepare_shutdown()
+        win.wait_for_workers(timeout_ms=8000)
         win.close()
         app.processEvents()
         c1 = time.perf_counter()
@@ -142,6 +144,7 @@ def run_benchmarks() -> dict:
         app.processEvents()
         w1 = time.perf_counter()
         results["warm_ui_build_ms"] = _ms(w0, w1)
+        win2.prepare_shutdown()
         win2.wait_for_workers(timeout_ms=8000)
         win2.close()
         app.processEvents()

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import subprocess
 import threading
 import time
 from collections import deque
@@ -328,7 +326,8 @@ class TrafficMonitor:
                 {k: True for k in snap} if counters is not None else self._get_if_up_map(ts, set(snap.keys()))
             )
             dt = (ts - self._prev_time) if self._prev_time is not None else 0.0
-            valid_dt = dt > 0.05
+            # Reset baseline after long pause / Windows sleep-resume so stale deltas never skew rates
+            valid_dt = 0.05 < dt <= 30.0
 
             for name, (rx, tx) in snap.items():
                 # Skip disconnected / down adapters so idle NICs never pollute classification

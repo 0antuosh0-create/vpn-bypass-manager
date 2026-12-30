@@ -31,10 +31,17 @@ class RedactingFilter(logging.Filter):
         if isinstance(record.msg, str):
             record.msg = redact_text(record.msg)
         if record.args:
-            record.args = tuple(
-                redact_text(arg) if isinstance(arg, str) else arg
-                for arg in record.args
-            )
+            def _redact_arg(arg: object) -> object:
+                if isinstance(arg, str):
+                    return redact_text(arg)
+                if isinstance(arg, Exception):
+                    return redact_text(str(arg))
+                return arg
+
+            if isinstance(record.args, tuple):
+                record.args = tuple(_redact_arg(a) for a in record.args)
+            elif isinstance(record.args, dict):
+                record.args = {k: _redact_arg(v) for k, v in record.args.items()}
         return True
 
 

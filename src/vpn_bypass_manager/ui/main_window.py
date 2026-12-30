@@ -952,10 +952,11 @@ class MainWindow(QMainWindow):
         self._last_drifts = list(drifts or [])
         self._apply_statuses(statuses)
 
-        # Auto-sync missing/stale managed rules on startup (non-disruptive)
+        # Auto-sync missing/stale managed rules on startup (non-disruptive; never spawn during shutdown)
         config_drifts = [d for d in self._last_drifts if d.has_config_drift]
         if (
-            not self._startup_auto_sync_done
+            not self._closing
+            and not self._startup_auto_sync_done
             and not self._has_pending_journal
             and self.registry.settings.auto_sync_on_startup
         ):
@@ -1272,10 +1273,12 @@ class MainWindow(QMainWindow):
             self._update_topbar(self._last_statuses)
         if ok:
             self._show_sync_banner(msg.replace("\n", " | "), kind="ok")
-            self.show_toast("راه‌اندازی مجدد انجام و بررسی شد.", kind="ok", duration_ms=4200)
+            if not self._closing:
+                self.show_toast("راه‌اندازی مجدد انجام و بررسی شد.", kind="ok", duration_ms=4200)
         else:
             self._show_sync_banner(msg.replace("\n", " | "), kind="err", show_restart_btn=True)
-            QMessageBox.warning(self, "خطا در راه‌اندازی مجدد", msg)
+            if not self._closing:
+                QMessageBox.warning(self, "خطا در راه‌اندازی مجدد", msg)
 
     def _on_verify_single(self, rule_id: str) -> None:
         rule = self.registry.get_rule(rule_id)
@@ -1310,6 +1313,8 @@ class MainWindow(QMainWindow):
         self.domains_page.btn_verify_all.setText("بررسی مسیر همه")
 
         self.domains_page.set_verify_results(results_map)
+        if self._closing:
+            return
         self.show_toast(f"بررسی مسیر {fa_num(len(results_map))} دامنه کامل شد.", kind="info")
 
         if self._verify_popup_rule_id and self._verify_popup_rule_id in results_map:
@@ -1327,6 +1332,8 @@ class MainWindow(QMainWindow):
     def _export_complete(self, ok: bool, message: str) -> None:
         self.backups_page.btn_export.setEnabled(True)
         self._update_topbar(self._last_statuses)
+        if self._closing:
+            return
         if ok:
             self.show_toast("پشتیبان کامل (ZIP) ذخیره شد.", kind="ok", duration_ms=4200)
         else:
@@ -1360,7 +1367,9 @@ class MainWindow(QMainWindow):
         self.domains_page.refresh_table()
         if ok:
             self._show_sync_banner("بازیابی نسخه پشتیبان انجام شد.", kind="ok")
-            self.show_toast("بازیابی نسخه پشتیبان انجام شد.", kind="ok", duration_ms=4200)
+            if not self._closing:
+                self.show_toast("بازیابی نسخه پشتیبان انجام شد.", kind="ok", duration_ms=4200)
         else:
             self._show_sync_banner("خطا در بازیابی نسخه پشتیبان.", kind="err")
-            QMessageBox.warning(self, "خطا در بازیابی", msg)
+            if not self._closing:
+                QMessageBox.warning(self, "خطا در بازیابی", msg)

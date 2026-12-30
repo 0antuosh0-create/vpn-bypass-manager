@@ -122,7 +122,8 @@ def test_parse_ipconfig_extracts_ipv4_gateways() -> None:
     fake_route6 = "IPv6 Route Table\n"
 
     def fake_run(cmd, **_kw):
-        txt = fake_ipconfig if cmd[0] == "ipconfig" else (fake_route4 if "-4" in cmd else fake_route6)
+        exe = os.path.basename(cmd[0]).lower()
+        txt = fake_ipconfig if exe.startswith("ipconfig") else (fake_route4 if "-4" in cmd else fake_route6)
         return type("R", (), {"stdout": txt})()
 
     with patch("vpn_bypass_manager.core.verifier.subprocess.run", side_effect=fake_run):
