@@ -182,10 +182,17 @@ class SyncEngine:
                     if d not in claimed_domains and not any(d.endswith(f".{c}") for c in claimed_domains)
                 }
                 expected = set(expected_direct_for_client) if adapter.supports_domain_bypass else set()
-                st = adapter.get_status(
-                    managed_domains=expected or managed,
-                    process_snapshot=proc_snapshot,
-                )
+                if isinstance(adapter, V2RayNAdapter):
+                    st = adapter.get_status(
+                        managed_domains=expected or managed,
+                        process_snapshot=proc_snapshot,
+                        persisted_signatures=self.registry.get_managed_signatures(adapter.client_id),
+                    )
+                else:
+                    st = adapter.get_status(
+                        managed_domains=expected or managed,
+                        process_snapshot=proc_snapshot,
+                    )
                 adapter_apps = self._apps_for_adapter(adapter, effective_apps)
                 adapter_app_set = {a.exe_name.lower() for a in adapter_apps}
                 if adapter.supports_domain_bypass and st.installed:
@@ -220,12 +227,20 @@ class SyncEngine:
                         st.download_in_sync = True
 
                     if adapter.client_id not in disabled_clients:
-                        current_domains = {e.domain for e in adapter.read_rules()}
+                        current_entries = adapter.read_rules()
+                        current_domains = {e.domain for e in current_entries}
+                        current_modes = {(e.domain, bool(e.include_subdomains)) for e in current_entries}
+                        expected_modes = {
+                            (r.domain, bool(r.include_subdomains))
+                            for r in effective_domains
+                            if r.domain in expected_direct_for_client
+                        }
                         policy_drift = False
                         if isinstance(adapter, V2RayNAdapter):
                             actual_pol_ids = set(adapter.read_managed_policy_ids())
                             policy_drift = expected_pol_ids != actual_pol_ids
-                        missing_domains = sorted(expected_direct_for_client - current_domains)
+                        mode_drift_domains = {d for d, _ in (expected_modes - current_modes)}
+                        missing_domains = sorted((expected_direct_for_client - current_domains) | mode_drift_domains)
                         stale_domains = sorted((managed - expected_direct_for_client) & current_domains)
                         missing_apps: list[str] = []
                         stale_apps: list[str] = []
@@ -490,6 +505,7 @@ class SyncEngine:
                             route_bittorrent_direct=bt_direct,
                             previously_managed_bittorrent=prev_bt,
                             routing_policies=client_policies,
+                            previously_managed_signatures=self.registry.get_managed_signatures(adapter.client_id),
                         )
                     else:
                         res = adapter.apply_rules(
@@ -564,6 +580,11 @@ class SyncEngine:
                             adapter.client_id,
                             bt_direct and supports_bt,
                         )
+                        if isinstance(adapter, V2RayNAdapter):
+                            self.registry.set_managed_signatures(
+                                adapter.client_id,
+                                adapter._last_generated_signatures,
+                            )
                     else:
                         any_verify_fail = True
                 elif not res.success and not res.skipped:

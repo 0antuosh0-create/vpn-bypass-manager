@@ -69,6 +69,57 @@ def atomic_write_json(path: Path, data: dict[str, Any]) -> None:
         raise
 
 
+def _sanitize_managed_signatures(raw_map: object) -> dict[str, list[dict[str, Any]]]:
+    """Validate persisted managed_rule_signatures safely (handles older/corrupt schemas)."""
+    if not isinstance(raw_map, dict):
+        return {}
+    out: dict[str, list[dict[str, Any]]] = {}
+    for cid, items in raw_map.items():
+        if not isinstance(items, list):
+            continue
+        cleaned: list[dict[str, Any]] = []
+        for entry in items:
+            if not isinstance(entry, dict) or not entry.get("sha256"):
+                continue
+            cleaned.append(dict(entry))
+        if cleaned:
+            out[str(cid)] = cleaned
+    return out
+
+
+def _rule_cmp_key(rule: DomainRule | dict[str, Any]) -> tuple[str, bool, bool, str]:
+    if isinstance(rule, DomainRule):
+        return (rule.domain.strip().lower(), bool(rule.include_subdomains), bool(rule.enabled), rule.label.strip())
+    return (
+        str(rule.get("domain") or "").strip().lower(),
+        bool(rule.get("include_subdomains", True)),
+        bool(rule.get("enabled", True)),
+        str(rule.get("label") or "").strip(),
+    )
+
+
+def _policy_cmp_key(pol: RoutingPolicy | dict[str, Any]) -> tuple[str, str, tuple[str, ...], str, str, bool, str]:
+    if isinstance(pol, RoutingPolicy):
+        return (
+            pol.name.strip(),
+            pol.match_type.strip().lower(),
+            tuple(sorted(str(t).strip().lower() for t in pol.targets)),
+            pol.outbound_remark.strip(),
+            pol.target_client.strip().lower(),
+            bool(pol.enabled),
+            pol.network.strip().lower() or "tcp,udp",
+        )
+    return (
+        str(pol.get("name") or "").strip(),
+        str(pol.get("match_type") or "domain").strip().lower(),
+        tuple(sorted(str(t).strip().lower() for t in (pol.get("targets") or []))),
+        str(pol.get("outbound_remark") or "").strip(),
+        str(pol.get("target_client") or "both").strip().lower(),
+        bool(pol.get("enabled", True)),
+        str(pol.get("network") or "tcp,udp").strip().lower() or "tcp,udp",
+    )
+
+
 class DomainRegistry:
     """Persistent JSON-backed registry of domain rules, download routing, managed tokens, and settings."""
 
@@ -88,13 +139,17 @@ class DomainRegistry:
         self.managed_domains: dict[str, list[str]] = {}
         self.managed_download_apps: dict[str, list[str]] = {}
         self.managed_bittorrent: dict[str, bool] = {}
+        self.managed_rule_signatures: dict[str, list[dict[str, Any]]] = {}
         self.operations: list[OperationLogEntry] = []
         self.migrated_initial: bool = False
         self.load_warning: str = ""
         self.external_conflict_warning: str = ""
+        self.external_conflicts: list[dict[str, str]] = []
         self._disk_stat_key: tuple[int, int] | None = None
         self._known_rule_ids: set[str] = set()
         self._known_policy_ids: set[str] = set()
+        self._disk_rules_by_id: dict[str, tuple[str, bool, bool, str]] = {}
+        self._disk_policies_by_id: dict[str, tuple[str, str, tuple[str, ...], str, str, bool, str]] = {}
         self.load()
 
     def _current_stat_key(self) -> tuple[int, int] | None:
@@ -108,6 +163,8 @@ class DomainRegistry:
         self._disk_stat_key = self._current_stat_key()
         self._known_rule_ids = {r.id for r in self.rules}
         self._known_policy_ids = {p.id for p in self.routing_policies}
+        self._disk_rules_by_id = {r.id: _rule_cmp_key(r) for r in self.rules}
+        self._disk_policies_by_id = {p.id: _policy_cmp_key(p) for p in self.routing_policies}
 
     def has_external_change(self) -> bool:
         """Return True if registry.json on disk differs in (mtime_ns, size) from last load/save."""
@@ -139,6 +196,7 @@ class DomainRegistry:
             self.managed_domains = {}
             self.managed_download_apps = {}
             self.managed_bittorrent = {}
+            self.managed_rule_signatures = {}
             self.operations = []
             self.migrated_initial = False
             self._record_disk_state()
@@ -168,6 +226,7 @@ class DomainRegistry:
             self.managed_domains = {}
             self.managed_download_apps = {}
             self.managed_bittorrent = {}
+            self.managed_rule_signatures = {}
             self.operations = []
             self.migrated_initial = False
             self._record_disk_state()
@@ -209,6 +268,7 @@ class DomainRegistry:
             str(k): bool(v)
             for k, v in raw.get("managed_bittorrent", {}).items()
         }
+        self.managed_rule_signatures = _sanitize_managed_signatures(raw.get("managed_rule_signatures"))
         self.operations = [
             OperationLogEntry.from_dict(op)
             for op in raw.get("operations", [])
@@ -228,11 +288,12 @@ class DomainRegistry:
                 "managed_domains": {k: list(v) for k, v in self.managed_domains.items()},
                 "managed_download_apps": {k: list(v) for k, v in self.managed_download_apps.items()},
                 "managed_bittorrent": dict(self.managed_bittorrent),
+                "managed_rule_signatures": {k: [dict(x) for x in v] for k, v in self.managed_rule_signatures.items()},
                 "operations": [op.to_dict() for op in self.operations[-200:]],
             }
 
     def _merge_external_disk_additions(self) -> None:
-        """Preserve externally-added rules/policies and back up the external file before saving."""
+        """3-way merge external registry.json changes without silently overwriting user edits/deletions."""
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         ext_copy = self.registry_path.with_name(f"registry.external.{stamp}.json")
         try:
@@ -246,17 +307,73 @@ class DomainRegistry:
                 f"فایل registry.json بیرون از برنامه تغییر کرده اما خواندن آن ناموفق بود "
                 f"(نسخه خارجی در {ext_copy.name} ذخیره شد): {exc}"
             )
+            self.external_conflicts = [
+                {"kind": "file", "id": "registry.json", "label": "registry.json", "detail": str(exc)}
+            ]
             logger.warning("External registry.json conflict (unreadable): %s", exc)
             raise RuntimeError(self.external_conflict_warning) from exc
 
         if not isinstance(raw, dict):
             return
 
+        new_conflicts: list[dict[str, str]] = []
+        disk_rules_raw = [item for item in (raw.get("rules") or []) if isinstance(item, dict) and item.get("domain")]
+        disk_rules_by_id = {str(item.get("id") or ""): item for item in disk_rules_raw if item.get("id")}
+        mem_rules_by_id = {r.id: r for r in self.rules}
+
         merged_rules = 0
-        existing_doms = {r.domain.lower() for r in self.rules}
-        for item in raw.get("rules", []):
-            if not isinstance(item, dict) or not item.get("domain"):
+        adopted_rule_edits = 0
+        adopted_rule_deletes = 0
+
+        # 1. External edits & deletions on known baseline rule IDs
+        for rid, base_key in list(self._disk_rules_by_id.items()):
+            mem_rule = mem_rules_by_id.get(rid)
+            disk_item = disk_rules_by_id.get(rid)
+            if disk_item is None:
+                if mem_rule is not None and _rule_cmp_key(mem_rule) == base_key:
+                    # Unmodified in memory -> adopt external deletion
+                    self.rules = [r for r in self.rules if r.id != rid]
+                    adopted_rule_deletes += 1
+                elif mem_rule is not None:
+                    # Modified in memory AND deleted on disk -> preserve in memory and flag conflict
+                    new_conflicts.append({
+                        "kind": "rule",
+                        "id": rid,
+                        "label": mem_rule.domain,
+                        "detail": "بیرون از برنامه حذف شده اما داخل برنامه ویرایش شده است.",
+                    })
                 continue
+            disk_key = _rule_cmp_key(disk_item)
+            if disk_key == base_key:
+                continue
+            if mem_rule is None:
+                # Deleted in memory AND edited on disk -> keep disk item to avoid silent data loss
+                self.rules.append(DomainRule.from_dict(disk_item))
+                new_conflicts.append({
+                    "kind": "rule",
+                    "id": rid,
+                    "label": str(disk_item.get("domain") or rid),
+                    "detail": "داخل برنامه حذف شده اما بیرون از برنامه ویرایش شده است (نسخه دیسک حفظ شد).",
+                })
+            elif _rule_cmp_key(mem_rule) == base_key:
+                # Unmodified in memory -> adopt external edit cleanly
+                idx = self.rules.index(mem_rule)
+                self.rules[idx] = DomainRule.from_dict(disk_item)
+                adopted_rule_edits += 1
+            elif _rule_cmp_key(mem_rule) != disk_key:
+                # True 3-way edit conflict -> preserve disk version and report conflict explicitly
+                idx = self.rules.index(mem_rule)
+                self.rules[idx] = DomainRule.from_dict(disk_item)
+                new_conflicts.append({
+                    "kind": "rule",
+                    "id": rid,
+                    "label": str(disk_item.get("domain") or mem_rule.domain),
+                    "detail": "هم داخل برنامه و هم بیرون از برنامه تغییر کرده است (نسخه دیسک حفظ شد).",
+                })
+
+        # 2. External rule additions
+        existing_doms = {r.domain.lower() for r in self.rules}
+        for item in disk_rules_raw:
             rid = str(item.get("id") or "")
             dom = str(item.get("domain")).strip().lower()
             if rid in self._known_rule_ids or dom in existing_doms:
@@ -265,12 +382,60 @@ class DomainRegistry:
             existing_doms.add(dom)
             merged_rules += 1
 
-        merged_policies = 0
-        existing_pids = {p.id for p in self.routing_policies}
+        # 3. External policy edits, deletions & additions
         raw_pols = raw.get("routing_policies", [])
-        for item in (raw_pols if isinstance(raw_pols, list) else []):
-            if not isinstance(item, dict) or not item.get("outbound_remark") or not item.get("targets"):
+        disk_pols_raw = [
+            item for item in (raw_pols if isinstance(raw_pols, list) else [])
+            if isinstance(item, dict) and item.get("outbound_remark") and item.get("targets")
+        ]
+        disk_pols_by_id = {str(item.get("id") or ""): item for item in disk_pols_raw if item.get("id")}
+        mem_pols_by_id = {p.id: p for p in self.routing_policies}
+
+        merged_policies = 0
+        adopted_pol_edits = 0
+        adopted_pol_deletes = 0
+        for pid, base_key in list(self._disk_policies_by_id.items()):
+            mem_pol = mem_pols_by_id.get(pid)
+            disk_item = disk_pols_by_id.get(pid)
+            if disk_item is None:
+                if mem_pol is not None and _policy_cmp_key(mem_pol) == base_key:
+                    self.routing_policies = [p for p in self.routing_policies if p.id != pid]
+                    adopted_pol_deletes += 1
+                elif mem_pol is not None:
+                    new_conflicts.append({
+                        "kind": "policy",
+                        "id": pid,
+                        "label": mem_pol.name,
+                        "detail": "بیرون از برنامه حذف شده اما داخل برنامه ویرایش شده است.",
+                    })
                 continue
+            disk_key = _policy_cmp_key(disk_item)
+            if disk_key == base_key:
+                continue
+            if mem_pol is None:
+                self.routing_policies.append(RoutingPolicy.from_dict(disk_item))
+                new_conflicts.append({
+                    "kind": "policy",
+                    "id": pid,
+                    "label": str(disk_item.get("name") or pid),
+                    "detail": "داخل برنامه حذف شده اما بیرون از برنامه ویرایش شده است (نسخه دیسک حفظ شد).",
+                })
+            elif _policy_cmp_key(mem_pol) == base_key:
+                idx = self.routing_policies.index(mem_pol)
+                self.routing_policies[idx] = RoutingPolicy.from_dict(disk_item)
+                adopted_pol_edits += 1
+            elif _policy_cmp_key(mem_pol) != disk_key:
+                idx = self.routing_policies.index(mem_pol)
+                self.routing_policies[idx] = RoutingPolicy.from_dict(disk_item)
+                new_conflicts.append({
+                    "kind": "policy",
+                    "id": pid,
+                    "label": str(disk_item.get("name") or mem_pol.name),
+                    "detail": "هم داخل برنامه و هم بیرون از برنامه تغییر کرده است (نسخه دیسک حفظ شد).",
+                })
+
+        existing_pids = {p.id for p in self.routing_policies}
+        for item in disk_pols_raw:
             pid = str(item.get("id") or "")
             if pid in self._known_policy_ids or pid in existing_pids:
                 continue
@@ -278,21 +443,65 @@ class DomainRegistry:
             existing_pids.add(pid)
             merged_policies += 1
 
-        self.external_conflict_warning = (
-            f"فایل registry.json بیرون از برنامه تغییر کرده بود؛ "
-            f"نسخه خارجی در {ext_copy.name} ذخیره شد و موارد جدید ادغام شدند "
-            f"({merged_rules} دامنه، {merged_policies} سیاست)."
-        )
+        if new_conflicts:
+            self.external_conflicts.extend(new_conflicts)
+            names = "، ".join(c["label"] for c in self.external_conflicts[:4])
+            extra = f" و {len(self.external_conflicts) - 4} مورد دیگر" if len(self.external_conflicts) > 4 else ""
+            self.external_conflict_warning = (
+                f"تعارض با تغییر خارجی در registry.json ({names}{extra})؛ "
+                f"نسخه خارجی در {ext_copy.name} ذخیره شد و داده‌های دیسک حفظ گردید."
+            )
+        else:
+            parts: list[str] = []
+            if merged_rules:
+                parts.append(f"{merged_rules} دامنه جدید")
+            if adopted_rule_edits:
+                parts.append(f"{adopted_rule_edits} ویرایش دامنه")
+            if adopted_rule_deletes:
+                parts.append(f"{adopted_rule_deletes} حذف دامنه")
+            if merged_policies:
+                parts.append(f"{merged_policies} سیاست جدید")
+            if adopted_pol_edits:
+                parts.append(f"{adopted_pol_edits} ویرایش سیاست")
+            if adopted_pol_deletes:
+                parts.append(f"{adopted_pol_deletes} حذف سیاست")
+            detail_txt = "، ".join(parts) if parts else "تغییر فراداده"
+            self.external_conflict_warning = (
+                f"فایل registry.json بیرون از برنامه تغییر کرده بود؛ "
+                f"نسخه خارجی در {ext_copy.name} ذخیره و تغییرات با امنیت اعمال شدند ({detail_txt})."
+            )
         logger.warning(
-            "External registry.json change detected; backed up to %s and merged %d rules / %d policies",
+            "External registry.json change detected; backup=%s merged=%d/%d adopted_edits=%d/%d adopted_deletes=%d/%d conflicts=%d",
             ext_copy.name,
             merged_rules,
             merged_policies,
+            adopted_rule_edits,
+            adopted_pol_edits,
+            adopted_rule_deletes,
+            adopted_pol_deletes,
+            len(new_conflicts),
         )
+
+    def resolve_external_conflicts(self, action: str = "reload_disk") -> None:
+        """Clear external conflict warning only after verified reload or save."""
+        with self._lock:
+            if action == "reload_disk":
+                self._load_locked()
+                if self.load_warning:
+                    raise RuntimeError(self.load_warning)
+                self.external_conflicts = []
+                self.external_conflict_warning = ""
+                return
+            if action == "acknowledge":
+                atomic_write_json(self.registry_path, self.to_dict())
+                self._record_disk_state()
+                self.external_conflicts = []
+                self.external_conflict_warning = ""
+                return
+            raise ValueError(f"Unknown conflict resolution action: {action}")
 
     def save(self) -> None:
         with self._lock:
-            self.external_conflict_warning = ""
             if self.has_external_change():
                 self._merge_external_disk_additions()
             atomic_write_json(self.registry_path, self.to_dict())
@@ -331,6 +540,10 @@ class DomainRegistry:
                     str(k): bool(v)
                     for k, v in raw.get("managed_bittorrent", {}).items()
                 }
+            if "managed_rule_signatures" in raw:
+                self.managed_rule_signatures = _sanitize_managed_signatures(raw.get("managed_rule_signatures"))
+            else:
+                self.managed_rule_signatures = {}
             self.migrated_initial = bool(raw.get("migrated_initial", True))
             self.save()
 
@@ -371,7 +584,11 @@ class DomainRegistry:
                 label=label.strip(),
             )
             self.rules.append(rule)
-            self.save()
+            try:
+                self.save()
+            except Exception:
+                self.rules = [r for r in self.rules if r.id != rule.id]
+                raise
             return rule
 
     def update_rule(
@@ -397,12 +614,17 @@ class DomainRegistry:
             if conflict_type == "duplicate":
                 raise ValueError(msg)
 
+            prev = (rule.domain, rule.include_subdomains, rule.label, rule.enabled, rule.updated_at)
             rule.domain = val.normalized
             rule.include_subdomains = include_subdomains
             rule.label = label.strip()
             rule.enabled = enabled
             rule.updated_at = utc_now_iso()
-            self.save()
+            try:
+                self.save()
+            except Exception:
+                rule.domain, rule.include_subdomains, rule.label, rule.enabled, rule.updated_at = prev
+                raise
             return rule
 
     def toggle_rule(self, rule_id: str, enabled: bool | None = None) -> DomainRule:
@@ -410,9 +632,14 @@ class DomainRegistry:
             rule = self.get_rule(rule_id)
             if not rule:
                 raise KeyError("قانون موردنظر پیدا نشد.")
+            prev_enabled, prev_updated = rule.enabled, rule.updated_at
             rule.enabled = (not rule.enabled) if enabled is None else enabled
             rule.updated_at = utc_now_iso()
-            self.save()
+            try:
+                self.save()
+            except Exception:
+                rule.enabled, rule.updated_at = prev_enabled, prev_updated
+                raise
             return rule
 
     def remove_rule(self, rule_id: str) -> DomainRule:
@@ -420,7 +647,11 @@ class DomainRegistry:
             for idx, rule in enumerate(self.rules):
                 if rule.id == rule_id:
                     removed = self.rules.pop(idx)
-                    self.save()
+                    try:
+                        self.save()
+                    except Exception:
+                        self.rules.insert(idx, removed)
+                        raise
                     return removed
             raise KeyError("قانون موردنظر پیدا نشد.")
 
@@ -503,7 +734,11 @@ class DomainRegistry:
                 network=network.strip() or "tcp,udp",
             )
             self.routing_policies.append(pol)
-            self.save()
+            try:
+                self.save()
+            except Exception:
+                self.routing_policies = [p for p in self.routing_policies if p.id != pol.id]
+                raise
             return pol
 
     def update_policy(
@@ -531,6 +766,16 @@ class DomainRegistry:
             pol = self.get_policy(policy_id)
             if not pol:
                 raise KeyError("سیاست مسیریابی موردنظر پیدا نشد.")
+            prev = (
+                pol.name,
+                pol.match_type,
+                list(pol.targets),
+                pol.outbound_remark,
+                pol.target_client,
+                pol.enabled,
+                pol.network,
+                pol.updated_at,
+            )
             pol.name = name.strip() or remark
             pol.match_type = mtype
             pol.targets = norm_targets
@@ -539,7 +784,20 @@ class DomainRegistry:
             pol.enabled = bool(enabled)
             pol.network = network.strip() or "tcp,udp"
             pol.updated_at = utc_now_iso()
-            self.save()
+            try:
+                self.save()
+            except Exception:
+                (
+                    pol.name,
+                    pol.match_type,
+                    pol.targets,
+                    pol.outbound_remark,
+                    pol.target_client,
+                    pol.enabled,
+                    pol.network,
+                    pol.updated_at,
+                ) = prev
+                raise
             return pol
 
     def toggle_policy(self, policy_id: str, enabled: bool | None = None) -> RoutingPolicy:
@@ -547,9 +805,14 @@ class DomainRegistry:
             pol = self.get_policy(policy_id)
             if not pol:
                 raise KeyError("سیاست مسیریابی موردنظر پیدا نشد.")
+            prev_enabled, prev_updated = pol.enabled, pol.updated_at
             pol.enabled = (not pol.enabled) if enabled is None else bool(enabled)
             pol.updated_at = utc_now_iso()
-            self.save()
+            try:
+                self.save()
+            except Exception:
+                pol.enabled, pol.updated_at = prev_enabled, prev_updated
+                raise
             return pol
 
     def remove_policy(self, policy_id: str) -> RoutingPolicy:
@@ -557,7 +820,11 @@ class DomainRegistry:
             for idx, pol in enumerate(self.routing_policies):
                 if pol.id == policy_id:
                     removed = self.routing_policies.pop(idx)
-                    self.save()
+                    try:
+                        self.save()
+                    except Exception:
+                        self.routing_policies.insert(idx, removed)
+                        raise
                     return removed
             raise KeyError("سیاست مسیریابی موردنظر پیدا نشد.")
 
@@ -747,6 +1014,19 @@ class DomainRegistry:
     def set_managed_bittorrent(self, client_id: str, enabled: bool) -> None:
         with self._lock:
             self.managed_bittorrent[client_id] = bool(enabled)
+            self.save()
+
+    def get_managed_signatures(self, client_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            return [dict(item) for item in self.managed_rule_signatures.get(client_id, [])]
+
+    def set_managed_signatures(self, client_id: str, signatures: list[dict[str, Any]]) -> None:
+        with self._lock:
+            cleaned = _sanitize_managed_signatures({client_id: signatures}).get(client_id, [])
+            if cleaned:
+                self.managed_rule_signatures[client_id] = cleaned
+            else:
+                self.managed_rule_signatures.pop(client_id, None)
             self.save()
 
     def export_rules_json(self) -> str:

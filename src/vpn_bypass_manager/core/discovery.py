@@ -51,7 +51,18 @@ def _read_pe_file_version(path: Path) -> str:
         import ctypes
         from ctypes import wintypes
 
-        ver = ctypes.windll.version
+        ver = ctypes.WinDLL("version", use_last_error=True)
+        ver.GetFileVersionInfoSizeW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(wintypes.DWORD)]
+        ver.GetFileVersionInfoSizeW.restype = wintypes.DWORD
+        ver.GetFileVersionInfoW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p]
+        ver.GetFileVersionInfoW.restype = wintypes.BOOL
+        ver.VerQueryValueW.argtypes = [
+            ctypes.c_void_p,
+            wintypes.LPCWSTR,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(wintypes.UINT),
+        ]
+        ver.VerQueryValueW.restype = wintypes.BOOL
         dummy = wintypes.DWORD(0)
         size = ver.GetFileVersionInfoSizeW(str(path), ctypes.byref(dummy))
         if not size:

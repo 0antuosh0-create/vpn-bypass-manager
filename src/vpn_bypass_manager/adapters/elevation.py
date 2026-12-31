@@ -12,7 +12,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from vpn_bypass_manager.adapters.base import find_running_pids, system_exe
+from vpn_bypass_manager.adapters.base import find_running_pids, get_process_start_time, system_exe
 from vpn_bypass_manager.core.registry import atomic_write_json
 
 logger = logging.getLogger("vpn_bypass_manager.elevation")
@@ -99,13 +99,17 @@ def _apply_pending_exceptions_file(v2rayn_dir: Path, exceptions_file: Path | Non
 
 
 def _validate_temp_json_path(path: Path | None, expected_prefix: str) -> Path | None:
-    """Restrict elevated helper JSON inputs/outputs strictly to %TEMP% with expected prefix."""
+    """Restrict elevated helper JSON inputs/outputs strictly to %TEMP% (or private %TEMP%/vbm_uac_*) with expected prefix."""
     if path is None:
         return None
     try:
         resolved = path.resolve()
         temp_root = Path(tempfile.gettempdir()).resolve()
-        if resolved.parent != temp_root:
+        parent_ok = (
+            resolved.parent == temp_root
+            or (resolved.parent.parent == temp_root and resolved.parent.name.startswith("vbm_uac_"))
+        )
+        if not parent_ok:
             logger.warning("Refused elevated helper path outside TEMP: %s", resolved)
             return None
         if not resolved.name.startswith(expected_prefix) or resolved.suffix.lower() != ".json":
@@ -167,14 +171,25 @@ def restart_v2rayn_elevated_worker(
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     dir_prefix = str(resolved_dir).lower().rstrip("\\") + "\\"
     exe_low = exe_name.lower()
-    old_v2_pids = {
-        pid
-        for pid in find_running_pids([exe_name]).get(exe_low, [])
-        if (p := _get_process_executable_path(pid).lower()) == "" or p.startswith(dir_prefix)
-    }
+    old_v2_targets: dict[int, float | None] = {}
+    for pid in find_running_pids([exe_name]).get(exe_low, []):
+        p = _get_process_executable_path(pid).lower()
+        # Never blind-kill an unrelated process when its executable path cannot be read
+        if not p or not p.startswith(dir_prefix):
+            continue
+        old_v2_targets[pid] = get_process_start_time(pid)
+    old_v2_pids = set(old_v2_targets.keys())
+
+    def _same_pid_instance(pid: int, expected_start: float | None) -> bool:
+        if expected_start is None:
+            return True
+        cur_start = get_process_start_time(pid)
+        return cur_start is not None and abs(cur_start - expected_start) <= 1.0
 
     taskkill_exe = system_exe("taskkill.exe")
-    for pid in old_v2_pids:
+    for pid, start_ts in old_v2_targets.items():
+        if not _same_pid_instance(pid, start_ts):
+            continue
         subprocess.run(
             [taskkill_exe, "/PID", str(pid), "/T"],
             capture_output=True,
@@ -187,7 +202,7 @@ def restart_v2rayn_elevated_worker(
         alive_target = [
             pid
             for pid in find_running_pids([exe_name]).get(exe_low, [])
-            if pid in old_v2_pids
+            if pid in old_v2_targets and _same_pid_instance(pid, old_v2_targets[pid])
         ]
         if not alive_target:
             break
@@ -198,10 +213,9 @@ def restart_v2rayn_elevated_worker(
     for img in kill_imgs:
         for pid in find_running_pids([img]).get(img.lower(), []):
             path = _get_process_executable_path(pid).lower()
-            if path and not path.startswith(dir_prefix):
+            if not path or not path.startswith(dir_prefix):
                 continue
-            # Never blind-kill an unrelated core process when its path cannot be read
-            if img.lower() != exe_low and not path:
+            if img.lower() == exe_low and pid in old_v2_targets and not _same_pid_instance(pid, old_v2_targets[pid]):
                 continue
             subprocess.run(
                 [taskkill_exe, "/PID", str(pid), "/F"],
@@ -298,6 +312,21 @@ def _build_helper_command(
     return exe, args, cwd
 
 
+def _shell_execute_runas(exe: str, args: str, cwd: str) -> int:
+    """Invoke Windows ShellExecuteW('runas') with explicit 64-bit-safe HINSTANCE signature."""
+    shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+    shell32.ShellExecuteW.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_wchar_p,
+        ctypes.c_wchar_p,
+        ctypes.c_wchar_p,
+        ctypes.c_wchar_p,
+        ctypes.c_int,
+    ]
+    shell32.ShellExecuteW.restype = ctypes.c_void_p
+    return int(shell32.ShellExecuteW(None, "runas", exe, args, cwd, _SW_SHOWNORMAL) or 0)
+
+
 def launch_elevated_v2rayn_restart(
     v2rayn_dir: Path,
     timeout_s: float = 30.0,
@@ -328,15 +357,13 @@ def launch_elevated_v2rayn_restart(
                 extra_core_imgs=extra_cores,
             )
 
-        fd, tmp_name = tempfile.mkstemp(prefix="vbm_uac_", suffix=".json")
-        os.close(fd)
-        result_path = Path(tmp_name)
+        ipc_dir = Path(tempfile.mkdtemp(prefix="vbm_uac_"))
+        result_path = ipc_dir / "vbm_uac_result.json"
         try:
-            result_path.unlink(missing_ok=True)
             exe, args, cwd = _build_helper_command(
                 v2rayn_dir, result_path, exceptions_file=exc_path, exe_name=exe_name
             )
-            rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, args, cwd, _SW_SHOWNORMAL)
+            rc = _shell_execute_runas(exe, args, cwd)
             if rc <= 32:
                 if rc == 5:
                     return (
@@ -368,7 +395,9 @@ def launch_elevated_v2rayn_restart(
             return (False, f"خطا در درخواست دسترسی مدیر (UAC): {exc}")
         finally:
             try:
-                result_path.unlink(missing_ok=True)
+                import shutil
+
+                shutil.rmtree(ipc_dir, ignore_errors=True)
             except OSError:
                 pass
     finally:

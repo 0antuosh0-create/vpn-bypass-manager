@@ -73,6 +73,12 @@ def _default_settings_path() -> Path:
     return roaming_app / "Residential VPN" / "Residential VPN" / "settings.json"
 
 
+def invalidate_meta_cache() -> None:
+    """Clear the cached winreg adapter descriptions so rapid adapter changes are observed immediately."""
+    global _META_CACHE
+    _META_CACHE = None
+
+
 def _cached_adapter_descriptions() -> dict[str, str]:
     """Briefly cache winreg adapter descriptions so idle sdk-agent polling stays <3 ms."""
     global _META_CACHE

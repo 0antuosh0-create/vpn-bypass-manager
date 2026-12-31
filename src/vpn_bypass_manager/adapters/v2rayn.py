@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -257,6 +258,151 @@ def _extract_exe_from_process_token(token: str) -> str:
     return Path(token.replace("\\", "/")).name.lower()
 
 
+def _norm_str_list(val: Any) -> list[str]:
+    if isinstance(val, list):
+        return sorted({str(x).strip().lower() for x in val if str(x).strip()})
+    if isinstance(val, str) and val.strip():
+        return [val.strip().lower()]
+    return []
+
+
+def _norm_network_str(val: Any) -> str:
+    raw = str(val or "").strip().lower()
+    if not raw:
+        return ""
+    return ",".join(sorted({tok.strip() for tok in raw.split(",") if tok.strip()}))
+
+
+def _tag_matches_outbound(candidate_ot: str, db_tag: str, resolved_ot: str = "") -> bool:
+    if not candidate_ot:
+        return False
+    if candidate_ot == db_tag or (resolved_ot and candidate_ot == resolved_ot):
+        return True
+    return bool(db_tag and db_tag != "direct" and candidate_ot.endswith(f"-proxy-{db_tag}"))
+
+
+def _rule_payload_for_sig(rule: dict[str, Any]) -> dict[str, Any]:
+    """Normalize ALL routing-relevant Xray/RoutingItem fields (tag/Id/Remarks excluded)."""
+    def _get(lower: str, title: str) -> Any:
+        return rule.get(lower) if lower in rule else rule.get(title)
+
+    return {
+        "domains": _norm_str_list(_get("domain", "Domain")),
+        "ip": _norm_str_list(_get("ip", "Ip")),
+        "port": str(_get("port", "Port") or "").strip().lower(),
+        "network": _norm_network_str(_get("network", "Network")),
+        "process": _norm_str_list(_get("process", "Process")),
+        "protocol": _norm_str_list(_get("protocol", "Protocol")),
+        "inbound_tag": _norm_str_list(_get("inboundTag", "InboundTag")),
+        "source": _norm_str_list(_get("source", "Source")),
+        "source_port": str(_get("sourcePort", "SourcePort") or "").strip().lower(),
+        "user": _norm_str_list(_get("user", "User")),
+    }
+
+
+def _sig_routing_digest(outbound_tag_bin: str, payload: dict[str, Any]) -> str:
+    canonical = json.dumps(
+        {"outbound_tag_bin": outbound_tag_bin, **payload},
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def build_rule_signature(
+    kind: str,
+    source_id: str,
+    outbound_tag_db: str,
+    outbound_tag_bin: str,
+    rule: dict[str, Any],
+) -> dict[str, Any]:
+    """Build a deterministic, tag-independent signature for persisted rule ownership."""
+    payload = _rule_payload_for_sig(rule)
+    ot_bin = str(outbound_tag_bin or outbound_tag_db or "").strip()
+    ot_db = str(outbound_tag_db or ot_bin or "").strip()
+    return {
+        "kind": kind,
+        "source_id": source_id,
+        "outbound_tag_db": ot_db,
+        "outbound_tag_bin": ot_bin,
+        **payload,
+        "sha256": _sig_routing_digest(ot_bin, payload),
+    }
+
+
+def _matches_sig_exact(candidate_rule: dict[str, Any], sig: dict[str, Any]) -> bool:
+    cand_ot = str(candidate_rule.get("outboundTag") or candidate_rule.get("OutboundTag") or "").strip()
+    if not _tag_matches_outbound(cand_ot, str(sig.get("outbound_tag_db") or ""), str(sig.get("outbound_tag_bin") or "")):
+        return False
+    cand_payload = _rule_payload_for_sig(candidate_rule)
+    sig_payload = {k: sig.get(k, [] if k not in ("port", "network", "source_port") else "") for k in cand_payload}
+    # Normalize omitted Xray network vs explicit "tcp,udp" equivalence
+    c_net = cand_payload["network"]
+    s_net = str(sig_payload.get("network") or "")
+    if c_net != s_net:
+        if {c_net, s_net} == {"", "tcp,udp"}:
+            cand_payload = dict(cand_payload, network="tcp,udp")
+            sig_payload = dict(sig_payload, network="tcp,udp")
+        else:
+            return False
+    return cand_payload == sig_payload
+
+
+def _has_sig_target_overlap(candidate_rule: dict[str, Any], sig: dict[str, Any]) -> bool:
+    """True if candidate shares non-empty domains/process/protocol with sig (potential ambiguity)."""
+    cand_payload = _rule_payload_for_sig(candidate_rule)
+    for key in ("domains", "process", "protocol"):
+        s_vals = set(sig.get(key) or [])
+        c_vals = set(cand_payload.get(key) or [])
+        if s_vals and c_vals and s_vals == c_vals:
+            return True
+    return False
+
+
+def classify_tagless_rule(
+    rule: dict[str, Any],
+    active_sigs: list[dict[str, Any]],
+    persisted_sigs: list[dict[str, Any]],
+) -> tuple[str, dict[str, Any] | None]:
+    """Classify a tagless rule into currently_managed / previously_managed_deleted / ambiguous_conflict / user_created."""
+    for sig in active_sigs:
+        if _matches_sig_exact(rule, sig):
+            return ("currently_managed", sig)
+    for sig in persisted_sigs:
+        if _matches_sig_exact(rule, sig):
+            return ("previously_managed_deleted", sig)
+    for sig in persisted_sigs:
+        if _has_sig_target_overlap(rule, sig):
+            return ("ambiguous_conflict", sig)
+    return ("user_created", None)
+
+
+def _domain_token_overlaps(a: str, b: str) -> bool:
+    """True if two Xray domain tokens (domain:/full:/bare) can match the same hostname."""
+    def _parse(tok: str) -> tuple[str, str]:
+        low = tok.strip().lower()
+        if low.startswith("full:"):
+            return ("full", low[5:].strip())
+        if low.startswith("domain:"):
+            return ("domain", low[7:].strip())
+        if ":" in low:
+            return ("other", low)
+        return ("domain", low)
+
+    ka, va = _parse(a)
+    kb, vb = _parse(b)
+    if ka == "other" or kb == "other" or not va or not vb:
+        return a.strip().lower() == b.strip().lower()
+    if va == vb:
+        return True
+    if ka == "domain" and vb.endswith(f".{va}"):
+        return True
+    if kb == "domain" and va.endswith(f".{vb}"):
+        return True
+    return False
+
+
 def _has_other_rule_matchers(rule: dict[str, Any]) -> bool:
     """Return True if a routing rule still matches on fields other than domain."""
     for key in ("ip", "port", "source", "sourcePort", "process", "protocol", "inboundTag", "user"):
@@ -286,6 +432,10 @@ class V2RayNAdapter(VpnClientAdapter):
         # Tracks {(core_pid, start_time), ...} that were running when we last wrote a real routing diff.
         # Auto-clears the moment the core reloads or restarts (PID or start_time changes).
         self._dirty_core_snapshot: frozenset[tuple[int, int]] | None = None
+        self._last_db_error: str = ""
+        self._last_generated_signatures: list[dict[str, Any]] = []
+        self._ownership_conflicts: list[str] = []
+        self._last_dns_warnings: list[str] = []
         # Lightweight (mtime_ns, size)-keyed read caches (auto-invalidate on any DB/WAL/config change)
         self._routing_row_cache: tuple[tuple, tuple[str, str, int, list[dict[str, Any]]] | None] | None = None
         self._gui_cfg_cache: tuple[tuple, dict[str, Any] | None] | None = None
@@ -384,6 +534,7 @@ class V2RayNAdapter(VpnClientAdapter):
             return None
 
     def _read_active_routing_row(self) -> tuple[str, str, int, list[dict[str, Any]]] | None:
+        self._last_db_error = ""
         if not self.db_path:
             self._routing_row_cache = None
             return None
@@ -410,9 +561,29 @@ class V2RayNAdapter(VpnClientAdapter):
             self._routing_row_cache = (stat_key, result)
             return result
         except (sqlite3.Error, json.JSONDecodeError, ValueError, OSError) as exc:
+            self._last_db_error = str(exc)
             logger.warning("Failed reading active RoutingItem from guiNDB.db: %s", exc)
             self._routing_row_cache = None
             return None
+        finally:
+            if conn is not None:
+                conn.close()
+
+    def _read_final_outbound_tag(self, routing_id: str) -> str:
+        """Read PattN's RoutingItem.FinalOutboundTag when present (returns '' on stock v2rayN)."""
+        if not self.db_path or not self.db_path.exists() or not routing_id:
+            return ""
+        conn: sqlite3.Connection | None = None
+        try:
+            uri = f"{self.db_path.resolve().as_uri()}?mode=ro"
+            conn = sqlite3.connect(uri, uri=True, timeout=2.0)
+            cols = {str(r[1]).lower() for r in conn.execute("PRAGMA table_info(RoutingItem)").fetchall()}
+            if "finaloutboundtag" not in cols:
+                return ""
+            row = conn.execute("SELECT FinalOutboundTag FROM RoutingItem WHERE Id=?", (routing_id,)).fetchone()
+            return str(row[0] or "").strip() if row else ""
+        except (sqlite3.Error, OSError, ValueError):
+            return ""
         finally:
             if conn is not None:
                 conn.close()
@@ -664,8 +835,9 @@ class V2RayNAdapter(VpnClientAdapter):
         self,
         active_row: tuple[str, str, int, list[dict[str, Any]]] | None,
         bin_cfg: dict[str, Any],
+        persisted_sigs: list[dict[str, Any]] | None = None,
     ) -> bool:
-        """Return True if managed policies in guiNDB.db differ from binConfigs/config.json."""
+        """Return True if managed policies in guiNDB.db differ from binConfigs/config.json (incl. tagless deleted copies)."""
         db_policies = (
             [
                 r for r in active_row[3]
@@ -682,6 +854,28 @@ class V2RayNAdapter(VpnClientAdapter):
             br_tag = str(br.get("ruleTag") or "")
             if br_tag.startswith(MANAGED_POLICY_ID_PREFIX) and br_tag not in db_pol_ids:
                 return True
+        # U2: Detect tagless regenerated copies of deleted managed policies using persisted full-field signatures
+        if persisted_sigs:
+            active_pol_sigs = [
+                build_rule_signature(
+                    kind="policy_process" if p.get("Process") else "policy_domain",
+                    source_id=str(p.get("Id") or ""),
+                    outbound_tag_db=str(p.get("OutboundTag") or ""),
+                    outbound_tag_bin=str(p.get("OutboundTag") or ""),
+                    rule=p,
+                )
+                for p in db_policies
+            ]
+            persisted_pol_sigs = [
+                s for s in persisted_sigs
+                if str(s.get("kind") or "").startswith("policy_")
+            ]
+            for br in bin_rules:
+                if br.get("ruleTag") or br.get("inboundTag"):
+                    continue
+                cls, _sig = classify_tagless_rule(br, active_pol_sigs, persisted_pol_sigs)
+                if cls == "previously_managed_deleted":
+                    return True
         if not db_policies:
             return False
         outbounds = {
@@ -694,6 +888,12 @@ class V2RayNAdapter(VpnClientAdapter):
             if bin_ot == db_ot:
                 return True
             return db_ot != "direct" and bin_ot.endswith(f"-proxy-{db_ot}")
+
+        def _norm_net(val: object) -> tuple[str, ...]:
+            raw = str(val or "").strip().lower()
+            if not raw:
+                return ()
+            return tuple(sorted({tok.strip() for tok in raw.split(",") if tok.strip()}))
 
         for pol in db_policies:
             db_ot = str(pol.get("OutboundTag") or "").strip()
@@ -712,6 +912,7 @@ class V2RayNAdapter(VpnClientAdapter):
                     return True
             db_doms = tuple(sorted(str(d).strip().lower() for d in (pol.get("Domain") or [])))
             db_procs = tuple(sorted(str(p).strip().lower() for p in (pol.get("Process") or [])))
+            db_net = _norm_net(pol.get("Network"))
             matched = False
             for br in bin_rules:
                 br_ot = str(br.get("outboundTag") or "").strip()
@@ -722,6 +923,9 @@ class V2RayNAdapter(VpnClientAdapter):
                     continue
                 br_doms = tuple(sorted(str(d).strip().lower() for d in (br.get("domain") or [])))
                 br_procs = tuple(sorted(str(p).strip().lower() for p in (br.get("process") or [])))
+                br_net = _norm_net(br.get("network"))
+                if db_net and br_net != db_net and not (db_net == ("tcp", "udp") and br_net == ()):
+                    continue
                 if db_doms and br_doms == db_doms and not br_procs:
                     matched = True
                     break
@@ -804,6 +1008,7 @@ class V2RayNAdapter(VpnClientAdapter):
         self,
         managed_domains: set[str] | None = None,
         process_snapshot: dict[str, list[int]] | None = None,
+        persisted_signatures: list[dict[str, Any]] | None = None,
     ) -> ClientStatus:
         managed = managed_domains or set()
         if self.require_gui_config_for_installed:
@@ -835,15 +1040,28 @@ class V2RayNAdapter(VpnClientAdapter):
         entries: list[ClientRuleEntry] = []
         if active_row:
             profile_name = active_row[1]
+            has_explicit_catchall = False
             for rule in active_row[3]:
+                if str(rule.get("Port") or "") == "0-65535" and str(rule.get("OutboundTag") or "") == "proxy":
+                    has_explicit_catchall = True
                 if rule.get("OutboundTag") != "direct" or not rule.get("Enabled", True):
                     continue
                 for d in rule.get("Domain") or []:
                     parsed = _parse_xray_domain(str(d), managed)
                     if parsed:
                         entries.append(parsed)
+            if not has_explicit_catchall:
+                final_tag = self._read_final_outbound_tag(active_row[0])
+                if final_tag.lower() in ("direct", "block"):
+                    warnings.append(
+                        f"پروفایل فعال {self.display_name} فاقد قانون catch-all proxy است و "
+                        f"FinalOutboundTag روی «{final_tag}» تنظیم شده است؛ ترافیک تطبیق‌نیافته از مسیر {final_tag} عبور می‌کند."
+                    )
         elif installed:
-            warnings.append(f"هیچ پروفایل مسیریابی فعالی (isActive=1) در {self.display_name} انتخاب نشده است.")
+            if self._last_db_error:
+                warnings.append(f"خواندن guiNDB.db در {self.display_name} ناموفق بود: {self._last_db_error}")
+            else:
+                warnings.append(f"هیچ پروفایل مسیریابی فعالی (isActive=1) در {self.display_name} انتخاب نشده است.")
 
         managed_count = sum(1 for e in entries if e.is_managed)
 
@@ -858,6 +1076,7 @@ class V2RayNAdapter(VpnClientAdapter):
                 else:
                     routing_obj = bin_cfg.get("routing") if isinstance(bin_cfg.get("routing"), dict) else {}
                     bin_domains: set[str] = set()
+                    bin_domain_modes: dict[str, set[bool]] = {}
                     bin_procs: set[str] = set()
                     for r in routing_obj.get("rules") or []:
                         if not isinstance(r, dict):
@@ -867,11 +1086,16 @@ class V2RayNAdapter(VpnClientAdapter):
                                 parsed = _parse_xray_domain(str(d), managed)
                                 if parsed:
                                     bin_domains.add(parsed.domain)
+                                    bin_domain_modes.setdefault(parsed.domain, set()).add(parsed.include_subdomains)
                             for p_tok in r.get("process") or []:
                                 exe = _extract_exe_from_process_token(str(p_tok))
                                 if exe:
                                     bin_procs.add(exe)
-                    if not managed.issubset(bin_domains):
+                    managed_mode_mismatch = any(
+                        e.is_managed and e.include_subdomains not in bin_domain_modes.get(e.domain, set())
+                        for e in entries
+                    )
+                    if not managed.issubset(bin_domains) or managed_mode_mismatch:
                         restart_required = True
                         warnings.append(
                             f"پایگاه داده {self.display_name} به‌روز شده است؛ پس از پایان ویرایش‌ها، برای اعمال زنده راه‌اندازی مجدد کنید."
@@ -889,11 +1113,13 @@ class V2RayNAdapter(VpnClientAdapter):
                             warnings.append(
                                 f"قوانین برنامه‌های دانلود در پایگاه داده {self.display_name} با config.json فعلی متفاوت است؛ برای اعمال زنده راه‌اندازی مجدد کنید."
                             )
-                        elif self._has_stale_policy_in_bin_config(active_row, bin_cfg):
+                        elif self._has_stale_policy_in_bin_config(active_row, bin_cfg, persisted_sigs=persisted_signatures):
                             restart_required = True
                             warnings.append(
                                 f"سیاست‌های چندخروجی در پایگاه داده {self.display_name} با config.json فعلی متفاوت است؛ برای اعمال زنده راه‌اندازی مجدد کنید."
                             )
+                        if self._ownership_conflicts:
+                            warnings.append(self._ownership_conflicts[0])
             elif not v2_running:
                 self._dirty_core_snapshot = None
 
@@ -990,6 +1216,7 @@ class V2RayNAdapter(VpnClientAdapter):
         previously_managed_bittorrent: bool,
         policy_rules: list[dict[str, Any]] | None = None,
         claimed_policy_domains: set[str] | None = None,
+        previously_managed_signatures: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Build updated binConfigs/config.json in memory (validating DNS + routing cleanly)."""
         updated = json.loads(json.dumps(bin_cfg))  # deep copy
@@ -1036,13 +1263,29 @@ class V2RayNAdapter(VpnClientAdapter):
                 srv["domains"] = kept_doms
             cleaned_dns_servers.append(srv)
 
+        self._last_dns_warnings = []
         if effective_dns_tokens:
             direct_dns_addr = "119.29.29.29"
             gui_cfg = self._read_gui_config()
             if gui_cfg and isinstance(gui_cfg.get("SimpleDNSItem"), dict):
                 direct_dns_addr = gui_cfg["SimpleDNSItem"].get("DirectDNS") or direct_dns_addr
+            insert_idx = 1 if cleaned_dns_servers else 0
+            # Warn (without reordering user DNS servers) if an earlier entry shadows direct-dns-vbm
+            shadowed: list[str] = []
+            for earlier in cleaned_dns_servers[:insert_idx]:
+                if not isinstance(earlier, dict):
+                    continue
+                for ed in earlier.get("domains") or []:
+                    for dt in effective_dns_tokens:
+                        if _domain_token_overlaps(str(ed), dt) and dt not in shadowed:
+                            shadowed.append(dt)
+            if shadowed:
+                self._last_dns_warnings.append(
+                    f"اولویت DNS: یک سرور قبلی در dns.servers[0] روی {len(shadowed)} دامنه مستقیم هم‌پوشانی دارد "
+                    f"(اولین مورد: {shadowed[0]})؛ ترتیب سرورهای کاربر بدون تغییر حفظ شد."
+                )
             cleaned_dns_servers.insert(
-                1 if cleaned_dns_servers else 0,
+                insert_idx,
                 {
                     "address": direct_dns_addr,
                     "domains": effective_dns_tokens,
@@ -1052,31 +1295,78 @@ class V2RayNAdapter(VpnClientAdapter):
             )
         dns_obj["servers"] = cleaned_dns_servers
 
-        # Determine which outboundTags actually exist in binConfigs/config.json to avoid dangling refs
+        # Determine which outboundTags actually exist in binConfigs/config.json (supporting v2rayN's
+        # `<IndexId>-proxy-<Remarks>` tag prefix without guessing across ambiguous duplicates).
         existing_outbound_tags = {
             str(o.get("tag") or "")
             for o in (updated.get("outbounds") or [])
             if isinstance(o, dict) and o.get("tag")
         }
 
-        # Resolve live policy rules up front so tagless copies regenerated by v2rayN are
-        # replaced cleanly instead of duplicated on the next in-place re-sync.
-        live_proc_policies = [
-            pr for pr in (policy_rules or [])
-            if pr.get("Process") and str(pr.get("OutboundTag") or "") in existing_outbound_tags
+        def _resolve_bin_tag(db_tag: str) -> str:
+            if not db_tag:
+                return ""
+            if db_tag in existing_outbound_tags:
+                return db_tag
+            if db_tag == "direct":
+                return ""
+            suffix = f"-proxy-{db_tag}"
+            matches = [t for t in existing_outbound_tags if t.endswith(suffix)]
+            return matches[0] if len(matches) == 1 else ""
+
+        # Resolve live policy rules up front so tagless copies regenerated by v2rayN (including
+        # prefixed-proxy outboundTags) are replaced cleanly instead of duplicated or dropped.
+        live_proc_policies: list[tuple[dict[str, Any], str]] = []
+        live_dom_policies: list[tuple[dict[str, Any], str]] = []
+        for pr in (policy_rules or []):
+            resolved_ot = _resolve_bin_tag(str(pr.get("OutboundTag") or ""))
+            if not resolved_ot:
+                continue
+            if pr.get("Process"):
+                live_proc_policies.append((pr, resolved_ot))
+            elif pr.get("Domain"):
+                live_dom_policies.append((pr, resolved_ot))
+
+        def _bin_tag_matches_policy(candidate_ot: str, db_tag: str, resolved_ot: str) -> bool:
+            if candidate_ot == resolved_ot or candidate_ot == db_tag:
+                return True
+            return db_tag != "direct" and candidate_ot.endswith(f"-proxy-{db_tag}")
+
+        live_proc_sigs = [
+            (str(pr["OutboundTag"]), resolved_ot, tuple(sorted(str(p).strip().lower() for p in pr["Process"])))
+            for pr, resolved_ot in live_proc_policies
         ]
-        live_dom_policies = [
-            pr for pr in (policy_rules or [])
-            if pr.get("Domain") and str(pr.get("OutboundTag") or "") in existing_outbound_tags
+        live_dom_sigs = [
+            (str(pr["OutboundTag"]), resolved_ot, tuple(sorted(str(d).strip().lower() for d in pr["Domain"])))
+            for pr, resolved_ot in live_dom_policies
         ]
-        live_proc_sigs = {
-            (str(pr["OutboundTag"]), tuple(sorted(str(p).strip().lower() for p in pr["Process"])))
-            for pr in live_proc_policies
-        }
-        live_dom_sigs = {
-            (str(pr["OutboundTag"]), tuple(sorted(str(d).strip().lower() for d in pr["Domain"])))
-            for pr in live_dom_policies
-        }
+
+        # U2: Build full-field active signatures + classify tagless rules against persisted signatures.
+        # Never delete potentially user-owned or ambiguous rules; preserve and warn explicitly.
+        active_pol_sigs = [
+            build_rule_signature(
+                kind="policy_process",
+                source_id=str(pr.get("Id") or ""),
+                outbound_tag_db=str(pr.get("OutboundTag") or ""),
+                outbound_tag_bin=resolved_ot,
+                rule={"outboundTag": resolved_ot, "network": str(pr.get("Network") or "tcp,udp"), "process": list(pr["Process"])},
+            )
+            for pr, resolved_ot in live_proc_policies
+        ] + [
+            build_rule_signature(
+                kind="policy_domain",
+                source_id=str(pr.get("Id") or ""),
+                outbound_tag_db=str(pr.get("OutboundTag") or ""),
+                outbound_tag_bin=resolved_ot,
+                rule={"outboundTag": resolved_ot, "domain": list(pr["Domain"])},
+            )
+            for pr, resolved_ot in live_dom_policies
+        ]
+        persisted_pol_sigs = [
+            s for s in (previously_managed_signatures or [])
+            if str(s.get("kind") or "").startswith("policy_")
+        ]
+        self._ownership_conflicts = []
 
         # Update routing rules cleanly without deleting combined ip/port/process rules
         if not isinstance(updated.get("routing"), dict):
@@ -1097,27 +1387,20 @@ class V2RayNAdapter(VpnClientAdapter):
             r_tag = str(r_copy.get("ruleTag") or "")
             if r_tag.startswith(MANAGED_POLICY_ID_PREFIX) or r_tag in managed_bin_tags:
                 continue
-            # Also drop exact tagless duplicates regenerated by v2rayN from our RoutingItem rules
+            # U2: Classify tagless rules strictly using full-field signatures
             if not r_tag and not r_copy.get("inboundTag"):
-                r_ot = str(r_copy.get("outboundTag") or "")
-                no_extra_matchers = (
-                    not r_copy.get("ip")
-                    and not r_copy.get("port")
-                    and not r_copy.get("protocol")
-                )
-                if (
-                    no_extra_matchers
-                    and isinstance(r_copy.get("process"), list)
-                    and not r_copy.get("domain")
-                    and (r_ot, tuple(sorted(str(p).strip().lower() for p in r_copy["process"]))) in live_proc_sigs
-                ):
+                cls, matched_sig = classify_tagless_rule(r_copy, active_pol_sigs, persisted_pol_sigs)
+                if cls in ("currently_managed", "previously_managed_deleted"):
                     continue
-                if (
-                    no_extra_matchers
-                    and isinstance(r_copy.get("domain"), list)
-                    and not r_copy.get("process")
-                    and (r_ot, tuple(sorted(str(d).strip().lower() for d in r_copy["domain"]))) in live_dom_sigs
-                ):
+                if cls == "ambiguous_conflict" and matched_sig is not None:
+                    sample_target = (
+                        (matched_sig.get("domains") or matched_sig.get("process") or matched_sig.get("protocol") or ["?"])[0]
+                    )
+                    self._ownership_conflicts.append(
+                        f"مالکیت مبهم قانون بدون برچسب برای «{sample_target}» در config.json "
+                        f"(با امضای قبلی متفاوت است)؛ قانون حفظ شد و نیاز به بررسی دستی دارد."
+                    )
+                    new_r_rules.append(r_copy)
                     continue
             if r_copy.get("outboundTag") == "direct" and not r_copy.get("inboundTag"):
                 # Clean managed domains
@@ -1200,13 +1483,13 @@ class V2RayNAdapter(VpnClientAdapter):
         # Insert Multi-Outbound Policy process rules BEFORE udp:443 block and BEFORE direct download apps
         if live_proc_policies:
             proc_pol_ins = _udp443_block_idx(new_r_rules)
-            for pr in reversed(live_proc_policies):
+            for pr, resolved_ot in reversed(live_proc_policies):
                 new_r_rules.insert(
                     proc_pol_ins,
                     {
                         "type": "field",
                         "ruleTag": str(pr.get("Id") or ""),
-                        "outboundTag": str(pr["OutboundTag"]),
+                        "outboundTag": resolved_ot,
                         "network": str(pr.get("Network") or "tcp,udp"),
                         "process": list(pr["Process"]),
                     },
@@ -1240,13 +1523,13 @@ class V2RayNAdapter(VpnClientAdapter):
         # Insert Multi-Outbound Policy domain rules BEFORE direct bypass rules (deterministic precedence)
         if live_dom_policies:
             dom_pol_ins = _proxy_idx(new_r_rules)
-            for pr in reversed(live_dom_policies):
+            for pr, resolved_ot in reversed(live_dom_policies):
                 new_r_rules.insert(
                     dom_pol_ins,
                     {
                         "type": "field",
                         "ruleTag": str(pr.get("Id") or ""),
-                        "outboundTag": str(pr["OutboundTag"]),
+                        "outboundTag": resolved_ot,
                         "domain": list(pr["Domain"]),
                     },
                 )
@@ -1274,6 +1557,7 @@ class V2RayNAdapter(VpnClientAdapter):
         route_bittorrent_direct: bool = False,
         previously_managed_bittorrent: bool = False,
         routing_policies: list[RoutingPolicy] | None = None,
+        previously_managed_signatures: list[dict[str, Any]] | None = None,
     ) -> ClientSyncResult:
         if not self.db_path or not self.db_path.exists():
             return ClientSyncResult(
@@ -1286,6 +1570,13 @@ class V2RayNAdapter(VpnClientAdapter):
 
         active_row = self._read_active_routing_row()
         if not active_row:
+            if self._last_db_error:
+                return ClientSyncResult(
+                    client_id=self.client_id,
+                    display_name=self.display_name,
+                    success=False,
+                    message=f"خواندن پایگاه داده guiNDB.db در {self.display_name} ناموفق بود (ممکن است قفل باشد): {self._last_db_error}",
+                )
             return ClientSyncResult(
                 client_id=self.client_id,
                 display_name=self.display_name,
@@ -1385,7 +1676,10 @@ class V2RayNAdapter(VpnClientAdapter):
                 previously_managed_bittorrent=previously_managed_bittorrent,
                 policy_rules=policy_rules_for_db,
                 claimed_policy_domains=claimed_policy_domains,
+                previously_managed_signatures=previously_managed_signatures,
             )
+            warnings.extend(self._last_dns_warnings)
+            warnings.extend(self._ownership_conflicts)
             if self._canonical_json(validated_bin_cfg) != self._canonical_json(orig_bin_cfg):
                 ok_test, err_test = self.validate_xray_config(validated_bin_cfg)
                 if not ok_test:
@@ -1434,6 +1728,11 @@ class V2RayNAdapter(VpnClientAdapter):
                     and not r_copy.get("Port")
                     and not r_copy.get("Process")
                     and not r_copy.get("Protocol")
+                    and not r_copy.get("InboundTag")
+                    and not r_copy.get("Source")
+                    and not r_copy.get("SourcePort")
+                    and not r_copy.get("Network")
+                    and not r_copy.get("User")
                 ):
                     continue
             cleaned_rules.append(r_copy)
@@ -1504,6 +1803,61 @@ class V2RayNAdapter(VpnClientAdapter):
                     "Remarks": "VPNBypassManager Direct",
                 },
             )
+
+        # Record canonical full-field signatures for U2 ownership tracking across v2rayN regenerations
+        gen_sigs: list[dict[str, Any]] = []
+        existing_bin_tags = {
+            str(o.get("tag") or "")
+            for o in ((validated_bin_cfg or orig_bin_cfg or {}).get("outbounds") or [])
+            if isinstance(o, dict) and o.get("tag")
+        }
+        for pr in policy_rules_for_db:
+            db_ot = str(pr.get("OutboundTag") or "")
+            bin_ot = db_ot
+            if db_ot and db_ot != "direct" and db_ot not in existing_bin_tags:
+                matches = [t for t in existing_bin_tags if t.endswith(f"-proxy-{db_ot}")]
+                if len(matches) == 1:
+                    bin_ot = matches[0]
+            gen_sigs.append(
+                build_rule_signature(
+                    kind="policy_process" if pr.get("Process") else "policy_domain",
+                    source_id=str(pr.get("Id") or ""),
+                    outbound_tag_db=db_ot,
+                    outbound_tag_bin=bin_ot,
+                    rule=pr,
+                )
+            )
+        if effective_direct_tokens:
+            gen_sigs.append(
+                build_rule_signature(
+                    kind="direct_domain",
+                    source_id=MANAGED_RULE_ID,
+                    outbound_tag_db="direct",
+                    outbound_tag_bin="direct",
+                    rule={"outboundTag": "direct", "domain": effective_direct_tokens},
+                )
+            )
+        if desired_process_tokens:
+            gen_sigs.append(
+                build_rule_signature(
+                    kind="direct_apps",
+                    source_id=MANAGED_DOWNLOAD_APPS_RULE_ID,
+                    outbound_tag_db="direct",
+                    outbound_tag_bin="direct",
+                    rule={"outboundTag": "direct", "network": "tcp,udp", "process": desired_process_tokens},
+                )
+            )
+        if route_bittorrent_direct:
+            gen_sigs.append(
+                build_rule_signature(
+                    kind="bittorrent",
+                    source_id=MANAGED_BITTORRENT_RULE_ID,
+                    outbound_tag_db="direct",
+                    outbound_tag_bin="direct",
+                    rule={"outboundTag": "direct", "protocol": ["bittorrent"]},
+                )
+            )
+        self._last_generated_signatures = gen_sigs
 
         # Step 3: Compare real content diffs so no-op syncs never write files or nag for restarts!
         db_changed = self._canonical_json(cleaned_rules) != self._canonical_json(rules_list)
