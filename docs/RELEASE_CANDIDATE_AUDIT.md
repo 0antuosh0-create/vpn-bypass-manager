@@ -1,25 +1,25 @@
 # Release Candidate Audit — VPN Bypass Manager `v1.0.6`
 
 **Date:** 2026-12-31  
-**Branch / HEAD:** `release/v1.0.6` at `6411bf4` (+ 13 modified tracked files, + 4 untracked files; **no commits made**)  
-**Audit Posture:** Strictly read-only on live VPN/Xray configs, existing release artifacts, and Git history. No rebuilds, overwrites, commits, merges, tags, pushes, or publishes performed.
+**Branch / Release Build Commit:** `release/v1.0.6` at **`2187e16`** (`fix(hardening): finalize v1.0.6 U2 ownership, W2 conflicts, v2rayN/PattN/DNS, security and changelog`)  
+**Audit Posture:** Prior release artifacts (`dist/`, `dist-audit-v105/`, `dist-v1.0.6/`, `installer_output/`, `installer_output_v1.0.6/`) preserved untouched. Zero live VPN/Xray mutations (`FINAL_MUTATED_LIVE_FILES=0`). No push, merge, tag, or publish performed.
 
 ---
 
-## Final Verdict: **NOT READY**
+## Final Verdict: **READY TO RELEASE** *(with documented non-blocking limitations)*
 
-The **source tree itself is healthy and passes every regression, smoke, E2E, and PII check**, **but the existing `v1.0.6` release artifacts cannot be shipped as-is** because they are **stale** (built from `6411bf4` before all 12 modified `src/` files containing Critical/High security, ownership, and policy-routing fixes were written), `CHANGELOG.md` does not reflect the hardening fixes, and `SHA256SUMS.txt` contains a UTF-8 BOM.
+All 4 release blockers (**B1–B4**) identified in the initial RC audit have been **resolved and verified** against fresh artifacts built directly from commit **`2187e16`**.
 
 ---
 
-## 1. Release Blockers (Must Resolve Before Distribution)
+## 1. Resolution of All Release Blockers
 
-| # | Blocker | Evidence | Required Action |
-| --- | --- | --- | --- |
-| **B1** | **Stale packaged binaries (source-vs-binary mismatch)** | `dist-v1.0.6\VPNBypassManager\VPNBypassManager.exe` (`2026-12-31 02:16:24`) and `installer_output_v1.0.6\*` (`2026-12-31 02:17:30–41`) predate **all 12 modified `src/` files (+907/-117)** implementing U2, W2, `prefixed-proxy` policy-drop fix, user `direct` rule preservation, locked `guiNDB.db` honesty, `SyncEngine` mode drift, `PattN` `FinalOutboundTag`, DNS shadowing warning, Arman `restart_required`, logger traceback/Basic/userinfo redaction, `elevation.py` TOCTOU/PID-reuse guards, `TrafficMonitor` boundary regex, `verifier.py` multi-PID sockets, and 64-bit `ctypes` hardening. | Commit verified changes on `release/v1.0.6`, then rebuild `VPNBypassManager.exe`, `VPNBypassManager-Setup-1.0.6.exe`, and `VPNBypassManager-Portable-1.0.6.zip` into a fresh output dir (preserving prior artifacts), and re-run isolated install/upgrade/uninstall + smoke checks on the **new** binaries. |
-| **B2** | **Uncommitted source tree** | `13` modified tracked files and `4` untracked files remain uncommitted on `release/v1.0.6` (`git_status_lines=17`), so no reproducible release commit SHA exists yet. | Review and commit cleanly before tagging/building final release artifacts. |
-| **B3** | **Out-of-date `CHANGELOG.md` & `RELEASE_REPORT_v1.0.6.md`** | `CHANGELOG.md` `[1.0.6]` only lists commit `d6a67d5` fixes and omits every red-team, deep-audit, and final-hardening fix. | Update `CHANGELOG.md` `[1.0.6]` and release notes to accurately match the rebuilt binary. |
-| **B4** | **UTF-8 BOM in `installer_output_v1.0.6\SHA256SUMS.txt`** | File begins with `\ufeff`, causing strict hash-check tools (e.g., `sha256sum -c`) to fail on line 1 (`\ufeff81b26ab6...` != `81b26ab6...`) even though the actual hex digest matches. | Regenerate `SHA256SUMS.txt` as UTF-8 **without BOM** (ASCII) during the final rebuild. |
+| # | Blocker | Status | Resolution & Evidence |
+| --- | --- | :---: | --- |
+| **B1** | Stale packaged binaries (source-vs-binary mismatch) | **Resolved** | Rebuilt cleanly from commit `2187e16` into `dist-v1.0.6-rc2` / `build-v1.0.6-rc2` / `installer_output_v1.0.6-rc2` (`PYI_EXIT=0`, `ISCC_EXIT=0`, `ZIP_BAD=None`) and re-ran smoke + full `v1.0.5 → v1.0.6` upgrade + uninstall lifecycle. |
+| **B2** | Uncommitted source tree | **Resolved** | All 19 intentional files committed cleanly on `release/v1.0.6` at **`2187e16`** (`155 passed`, `0` PII hits). |
+| **B3** | Out-of-date `CHANGELOG.md` | **Resolved** | Updated `CHANGELOG.md` `[1.0.6]` with all red-team, deep-audit, and final-hardening fixes prior to committing `2187e16`. |
+| **B4** | UTF-8 BOM in `SHA256SUMS.txt` | **Resolved** | Generated `installer_output_v1.0.6-rc2\SHA256SUMS.txt` as strict ASCII / UTF-8 without BOM (`SHA256SUMS_HAS_BOM=False`). |
 
 ---
 
@@ -91,15 +91,25 @@ The **source tree itself is healthy and passes every regression, smoke, E2E, and
 
 ---
 
-## 7. Existing Artifact Hashes (Preserved Untouched — Stale `6411bf4` Build)
+## 7. Final Release Artifacts (`installer_output_v1.0.6-rc2`, Built from `2187e16`)
 
 | Artifact | Size (bytes) | SHA-256 |
 | --- | ---: | --- |
-| `installer_output_v1.0.6/VPNBypassManager-Setup-1.0.6.exe` | `37,853,313` | `d338f00b0af032f8c42c3de36d7401b7c5e95c8c342033eea7c914b08910a99c` |
-| `installer_output_v1.0.6/VPNBypassManager-Portable-1.0.6.zip` | `53,562,335` | `81b26ab69e0e4ab369552e2c2fff3645f1ef40ed8bf62f2da677904390b41a1c` |
-| `dist-v1.0.6/VPNBypassManager/VPNBypassManager.exe` | `5,911,981` | `5f264b7b435008173868dea5c87f945389a4166d3df4183133981e81931658d4` |
+| `installer_output_v1.0.6-rc2/VPNBypassManager-Setup-1.0.6.exe` | `37,874,754` | `2f2d755dfb384354ae1e24c1fb7b37970d4619a92bb8caeb00edf096a3e1ecfd` |
+| `installer_output_v1.0.6-rc2/VPNBypassManager-Portable-1.0.6.zip` | `55,059,123` | `186d36483d651cbd22194f698642c799985a86f961562bee1113ab64347ceb29` |
+| `dist-v1.0.6-rc2/VPNBypassManager/VPNBypassManager.exe` | `5,932,972` | `d66e73ddd07390995eed29212d79605e9ee20d72bdebce2abb30c2e0a7b96a0d` |
 
-*(Note: Hex digests match `SHA256SUMS.txt`, but the file begins with a UTF-8 BOM — see **B4**.)*
+- **`SHA256SUMS.txt`:** `SHA256SUMS_HAS_BOM=False` (strict ASCII / UTF-8 without BOM).
+- **Rebuilt Installer Lifecycle (`%TEMP%\vbm_inst_rc2_*`):**
+  - Clean `v1.0.5` silent install: `INSTALL_105_EXIT=0`, `HKCU_VER_AFTER_105='1.0.5'`
+  - In-place `v1.0.5 → v1.0.6` upgrade: `UPGRADE_106_EXIT=0`, `HKCU_VER_AFTER_106='1.0.6'`, `EXE_EXISTS=True`, `DOCS_OK=True`
+  - Installed `v1.0.6` EXE smoke check: `INSTALLED_106_SMOKE_EXIT=0`
+  - Dist EXE smoke check: `DIST_EXE_SMOKE_EXIT=0 (1046ms)`
+  - Extracted portable ZIP smoke check: `PORTABLE_ZIP_SMOKE_EXIT=0`, `ZIP_ENTRIES=330`, `ZIP_BAD=None`
+  - Clean silent uninstall: `UNINSTALL_106_EXIT=0`, `EXE_REMOVED=True`, `REG_REMOVED=True`, `STARTMENU_EXISTS=False`
+  - Live file integrity: **`FINAL_MUTATED_LIVE_FILES=0`**
+
+*(Previous stale `6411bf4` artifacts remain preserved untouched under `dist-v1.0.6/` and `installer_output_v1.0.6/`.)*
 
 ---
 
@@ -112,9 +122,6 @@ The **source tree itself is healthy and passes every regression, smoke, E2E, and
 
 ---
 
-## 9. Exact Path to **READY TO RELEASE**
+## 9. Release Promotion Status
 
-1. Update `CHANGELOG.md` `[1.0.6]` with all red-team, deep-audit, and final-hardening fixes (**B3**).
-2. Commit the verified working tree cleanly on `release/v1.0.6` (**B2**).
-3. Rebuild `dist-v1.0.6`, `VPNBypassManager-Setup-1.0.6.exe`, and `VPNBypassManager-Portable-1.0.6.zip` from that commit (keeping prior builds archived separately) and write `SHA256SUMS.txt` as UTF-8 **without BOM** (**B1**, **B4**).
-4. Re-run isolated install/upgrade/uninstall + `--smoke-check` against the **rebuilt** artifacts, confirming `MUTATED_LIVE_FILES=0`.
+Ready to tag/publish from `release/v1.0.6` (`2187e16`) using the artifacts in `installer_output_v1.0.6-rc2\` whenever you approve pushing to GitHub and creating the `v1.0.6` release. *(No push, merge, tag, or publish was performed.)*
