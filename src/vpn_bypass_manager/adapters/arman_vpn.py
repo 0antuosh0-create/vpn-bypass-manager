@@ -78,6 +78,7 @@ class ArmanVpnAdapter(VpnClientAdapter):
         self.user_data_dir = user_data_dir or _default_arman_user_data()
         self.api_base_override = api_base
         self._last_api_error: str = ""
+        self._dirty_core_pids: frozenset[int] | None = None
 
     @property
     def config_path(self) -> Path:
@@ -253,15 +254,32 @@ class ArmanVpnAdapter(VpnClientAdapter):
                 in_sync = routing_enabled and managed.issubset(configured_domains)
 
         if installed and not running and tun_svc_running:
+            self._dirty_core_pids = None
             notes = "کلاینت Arman VPN خاموش است (سرویس ArmanVPNTun در پس‌زمینه آماده است)."
         elif not installed:
+            self._dirty_core_pids = None
             notes = "فایل config.json یافت نشد."
+        elif not running:
+            self._dirty_core_pids = None
+            notes = "کلاینت نصب شده است؛ تغییرات در فایل پیکربندی ذخیره می‌شوند."
         elif running and not api_status:
             notes = "فرآیند در حال اجراست اما API محلی پاسخ نمی‌دهد."
         elif connected:
             notes = "متصل و آماده همگام‌سازی زنده از طریق API محلی."
         else:
             notes = "کلاینت نصب شده است؛ تغییرات در فایل پیکربندی ذخیره می‌شوند."
+
+        restart_required = False
+        if self._dirty_core_pids is not None:
+            cur_pids = frozenset(pids.get("arman-vpn-core.exe", []) + pids.get("arman-vpn.exe", []))
+            if not cur_pids or not (cur_pids & self._dirty_core_pids):
+                # Process exited or restarted -> dirty disk config is now loaded (or offline)
+                self._dirty_core_pids = None
+            else:
+                restart_required = True
+                warnings.append(
+                    "تنظیمات در config.json ذخیره شده‌اند اما Arman VPN هنوز با فرآیند قبلی فعال است؛ برای اعمال زنده راه‌اندازی مجدد کنید."
+                )
 
         return ClientStatus(
             client_id=self.client_id,
@@ -277,7 +295,7 @@ class ArmanVpnAdapter(VpnClientAdapter):
             managed_rule_count=managed_count,
             total_direct_rule_count=len(raw_list or []),
             in_sync=in_sync,
-            restart_required=False,
+            restart_required=restart_required,
             warnings=warnings,
             notes=notes,
         )
@@ -427,6 +445,7 @@ class ArmanVpnAdapter(VpnClientAdapter):
                     message=f"ذخیره تنظیمات از طریق API محلی Arman VPN ناموفق بود{err_detail}.",
                 )
             proxy_restarted = bool(res.get("proxy_restarted", False))
+            self._dirty_core_pids = None
             restart_required = False
             for _ in range(4):
                 rt = self._api_request("GET", "/api/routing", timeout=1.5, cfg=cfg)
@@ -443,7 +462,9 @@ class ArmanVpnAdapter(VpnClientAdapter):
         else:
             atomic_write_json(self.config_path, cfg)
             pids = find_running_pids(["arman-vpn.exe", "arman-vpn-core.exe"])
-            if pids.get("arman-vpn.exe") or pids.get("arman-vpn-core.exe"):
+            running_pids = frozenset(pids.get("arman-vpn.exe", []) + pids.get("arman-vpn-core.exe", []))
+            if running_pids:
+                self._dirty_core_pids = running_pids
                 restart_required = True
                 err_hint = f" ({self._last_api_error})" if self._last_api_error else ""
                 warnings.append(
@@ -451,6 +472,7 @@ class ArmanVpnAdapter(VpnClientAdapter):
                 )
                 msg = "تنظیمات در config.json ذخیره شد؛ به‌دلیل عدم پاسخ API محلی، راه‌اندازی مجدد Arman VPN لازم است."
             else:
+                self._dirty_core_pids = None
                 msg = "تنظیمات در فایل config.json ذخیره شد (در راه‌اندازی بعدی Arman VPN اعمال می‌شود)."
 
         logger.info(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from collections import deque
@@ -19,12 +20,7 @@ _VPN_KEYWORDS = (
     "arman",
     "openvpn",
     "tap-windows",
-    "tun",
-    "tap",
-    "vpn",
     "proton",
-    "nord",
-    "warp",
     "cloudflare",
     "v2ray",
     "nekobox",
@@ -34,6 +30,10 @@ _VPN_KEYWORDS = (
     "anyconnect",
     "fortinet",
 )
+# Short/ambiguous tokens matched on non-alphanumeric boundaries so real hardware NICs
+# like "Realtek Fortune Wireless", "Neptune USB Gigabit", "iTunes", or "DataPilot"
+# are never misclassified as VPN/TUN adapters (while still matching tun0, xray_tun, tap-win).
+_VPN_TOKEN_RE = re.compile(r"(?<![a-z0-9])(?:tun\d*|tap|vpn|warp|nord)(?![a-z0-9])", re.IGNORECASE)
 
 _IGNORE_KEYWORDS = (
     "loopback",
@@ -162,7 +162,7 @@ def classify_interface(
         return "ignore"
     if any(k in combined for k in _IGNORE_KEYWORDS):
         return "ignore"
-    if any(k in combined for k in _VPN_KEYWORDS):
+    if any(k in combined for k in _VPN_KEYWORDS) or _VPN_TOKEN_RE.search(combined):
         return "vpn"
     if meta is not None:
         if meta.is_hardware and not meta.is_virtual:

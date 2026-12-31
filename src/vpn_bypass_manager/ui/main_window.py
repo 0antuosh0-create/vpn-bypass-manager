@@ -463,6 +463,26 @@ class MainWindow(QMainWindow):
         self.sync_banner.hide()
         right_col.addWidget(self.sync_banner)
 
+        # W2: Dedicated external registry.json conflict banner (cleared ONLY after verified resolution)
+        self.conflict_banner = QFrame()
+        self.conflict_banner.setObjectName("WarningBanner")
+        cb_bar = QHBoxLayout(self.conflict_banner)
+        cb_bar.setContentsMargins(18, 7, 18, 7)
+        cb_bar.setSpacing(10)
+        self.conflict_banner_lbl = make_rtl_label("", word_wrap=True)
+        self.conflict_banner_lbl.setObjectName("WarningText")
+        self.conflict_reload_btn = QPushButton("بارگذاری از دیسک")
+        self.conflict_reload_btn.setObjectName("PrimaryButton")
+        self.conflict_reload_btn.clicked.connect(lambda: self._on_resolve_external_conflict("reload_disk"))
+        self.conflict_ack_btn = QPushButton("تأیید و ثبت")
+        self.conflict_ack_btn.setObjectName("GhostButton")
+        self.conflict_ack_btn.clicked.connect(lambda: self._on_resolve_external_conflict("acknowledge"))
+        cb_bar.addWidget(self.conflict_banner_lbl, 1)
+        cb_bar.addWidget(self.conflict_reload_btn)
+        cb_bar.addWidget(self.conflict_ack_btn)
+        self.conflict_banner.hide()
+        right_col.addWidget(self.conflict_banner)
+
         self.stack = QStackedWidget()
         self.overview_page = OverviewPage(self.registry)
         self.domains_page = DomainsPage(self.registry)
@@ -950,6 +970,7 @@ class MainWindow(QMainWindow):
             self.tb_theme_btn.setEnabled(True)
             self.domains_page.refresh_table()
         self._last_drifts = list(drifts or [])
+        self._update_external_conflict_banner()
         self._apply_statuses(statuses)
 
         # Auto-sync missing/stale managed rules on startup (non-disruptive; never spawn during shutdown)
@@ -994,6 +1015,40 @@ class MainWindow(QMainWindow):
             # Auto-clear the restart banner as soon as the client reloads or no diff remains
             self.sync_banner_action_btn.hide()
             self.sync_banner.hide()
+
+    def _update_external_conflict_banner(self) -> None:
+        warn = self.registry.external_conflict_warning
+        if warn:
+            details = ""
+            if self.registry.external_conflicts:
+                sample = "؛ ".join(
+                    f"{c.get('label', '?')}: {c.get('detail', '')}"
+                    for c in self.registry.external_conflicts[:2]
+                )
+                details = f"\n{sample}"
+            self.conflict_banner_lbl.setText(f"{warn}{details}")
+            self.conflict_banner.show()
+        else:
+            self.conflict_banner.hide()
+
+    def _on_resolve_external_conflict(self, action: str) -> None:
+        try:
+            self.registry.resolve_external_conflicts(action=action)
+        except Exception as exc:
+            self.show_toast(f"رفع تعارض ناموفق بود: {exc}", kind="err")
+            self._update_external_conflict_banner()
+            return
+        self._update_external_conflict_banner()
+        self.domains_page.refresh_table()
+        self._dirty_downloads = True
+        self.settings_page.load_from_settings()
+        msg = (
+            "تنظیمات از دیسک بارگذاری و تعارض برطرف شد."
+            if action == "reload_disk"
+            else "وضعیت فعلی با موفقیت ذخیره و هشدار برطرف شد."
+        )
+        self.show_toast(msg, kind="ok")
+        self.refresh_all()
 
     def _show_sync_banner(
         self,
@@ -1268,6 +1323,7 @@ class MainWindow(QMainWindow):
         self, ok: bool, msg: str, statuses: list[ClientStatus]
     ) -> None:
         if statuses:
+            self._update_external_conflict_banner()
             self._apply_statuses(statuses)
         else:
             self._update_topbar(self._last_statuses)
@@ -1361,6 +1417,7 @@ class MainWindow(QMainWindow):
     ) -> None:
         self.backups_page.btn_undo.setEnabled(True)
         if statuses:
+            self._update_external_conflict_banner()
             self._apply_statuses(statuses)
         else:
             self._update_topbar(self._last_statuses)

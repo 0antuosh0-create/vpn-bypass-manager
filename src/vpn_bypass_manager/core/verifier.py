@@ -100,8 +100,8 @@ def _get_process_sockets_for_port(process_name: str, port: int = 443) -> list[tu
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         safe_name = process_name.replace("'", "''")
         cmd = (
-            f"$p = Get-Process -Name '{safe_name}' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Id; "
-            f"if ($p) {{ Get-NetTCPConnection -OwningProcess $p -State Established -ErrorAction SilentlyContinue | "
+            f"$pids = @(Get-Process -Name '{safe_name}' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id); "
+            f"if ($pids.Count -gt 0) {{ Get-NetTCPConnection -OwningProcess $pids -State Established -ErrorAction SilentlyContinue | "
             f"Where-Object {{ $_.RemotePort -eq {int(port)} -and $_.RemoteAddress -notmatch '^127\\.|^::1$|^0\\.0\\.0\\.0$' }} | "
             "Select-Object LocalAddress, RemoteAddress | ConvertTo-Json -Compress }"
         )

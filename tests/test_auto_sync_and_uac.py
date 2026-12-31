@@ -94,14 +94,7 @@ def test_uac_elevation_handles_cancellation_and_preserves_safety(tmp_path, monke
 
     monkeypatch.setattr(elevation, "is_current_process_admin", lambda: False)
 
-    class _FakeShell32:
-        def ShellExecuteW(self, *_args):
-            return 5  # SE_ERR_ACCESSDENIED / UAC cancelled
-
-    class _FakeWinDLL:
-        shell32 = _FakeShell32()
-
-    monkeypatch.setattr(ctypes, "windll", _FakeWinDLL(), raising=False)
+    monkeypatch.setattr(elevation, "_shell_execute_runas", lambda *_args: 5)  # SE_ERR_ACCESSDENIED / UAC cancelled
     ok, msg = elevation.launch_elevated_v2rayn_restart(v2_dir)
     assert ok is False
     assert "UAC" in msg

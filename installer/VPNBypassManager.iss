@@ -3,7 +3,15 @@
 
 #define MyAppName "VPN Bypass Manager"
 #define MyAppNameFa "مدیریت استثناهای VPN"
-#define MyAppVersion "1.0.5"
+#ifndef MyAppVersion
+  #define MyAppVersion "1.0.6"
+#endif
+#ifndef DistDir
+  #define DistDir "..\dist\VPNBypassManager"
+#endif
+#ifndef OutDir
+  #define OutDir "..\installer_output"
+#endif
 #define MyAppPublisher "VPN Bypass Manager Contributors"
 #define MyAppURL "https://github.com/0antuosh0-create/vpn-bypass-manager"
 #define MyAppExeName "VPNBypassManager.exe"
@@ -24,7 +32,7 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 VersionInfoVersion={#MyAppVersion}.0
 VersionInfoProductName={#MyAppName}
-OutputDir=..\installer_output
+OutputDir={#OutDir}
 OutputBaseFilename=VPNBypassManager-Setup-{#MyAppVersion}
 SetupIconFile=..\src\vpn_bypass_manager\ui\assets\app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
@@ -45,7 +53,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "..\dist\VPNBypassManager\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#DistDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion

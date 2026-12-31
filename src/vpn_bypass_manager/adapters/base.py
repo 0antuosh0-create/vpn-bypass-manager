@@ -62,14 +62,18 @@ class _SERVICE_STATUS(ctypes.Structure):
 
 
 def snapshot_running_processes() -> dict[str, list[int]]:
-    """Fast (<2ms) native Windows process snapshot using CreateToolhelp32Snapshot."""
+    """Fast (~6 ms) native Windows process snapshot using CreateToolhelp32Snapshot."""
     result: dict[str, list[int]] = {}
     try:
-        kernel32 = ctypes.windll.kernel32
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
         kernel32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
         kernel32.Process32FirstW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_PROCESSENTRY32W)]
+        kernel32.Process32FirstW.restype = wintypes.BOOL
         kernel32.Process32NextW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_PROCESSENTRY32W)]
+        kernel32.Process32NextW.restype = wintypes.BOOL
         kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        kernel32.CloseHandle.restype = wintypes.BOOL
 
         snap = kernel32.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
         if not snap or snap == _INVALID_HANDLE_VALUE:
@@ -190,12 +194,14 @@ def is_pid_elevated_or_inaccessible(pid: int) -> bool:
 def is_service_running(service_name: str) -> bool:
     """Fast (<0.5ms) Windows service state check via advapi32 QueryServiceStatus."""
     try:
-        advapi32 = ctypes.windll.advapi32
+        advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
         advapi32.OpenSCManagerW.restype = ctypes.c_void_p
         advapi32.OpenSCManagerW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD]
         advapi32.OpenServiceW.restype = ctypes.c_void_p
         advapi32.OpenServiceW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR, wintypes.DWORD]
+        advapi32.QueryServiceStatus.restype = wintypes.BOOL
         advapi32.QueryServiceStatus.argtypes = [ctypes.c_void_p, ctypes.POINTER(_SERVICE_STATUS)]
+        advapi32.CloseServiceHandle.restype = wintypes.BOOL
         advapi32.CloseServiceHandle.argtypes = [ctypes.c_void_p]
 
         scm = advapi32.OpenSCManagerW(None, None, _SC_MANAGER_CONNECT)

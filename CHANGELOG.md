@@ -2,6 +2,37 @@
 
 All notable changes to **VPN Bypass Manager** are documented in this file.
 
+## [1.0.6] — 2026-12-31
+
+### Added
+- **Persisted Managed Rule Ownership / U2 (`core/registry.py`, `adapters/v2rayn.py`, `core/sync_engine.py`):** Persists full-field canonical signatures (`managed_rule_signatures` with SHA-256 digest) across restarts and classifies tagless regenerated rules into `currently_managed`, `previously_managed_deleted`, `ambiguous_conflict`, or `user_created`; ambiguous rules are preserved and warned explicitly while exact deleted signatures are detected and cleaned idempotently.
+- **3-Way External `registry.json` Conflict Handling / W2 (`core/registry.py`, `ui/main_window.py`):** Tracks baseline disk snapshots so untouched external edits/deletions are adopted, true 3-way conflicts preserve disk data + back up `registry.external.*.json`, and warnings persist across saves until resolved via the new `conflict_banner` (**«بارگذاری از دیسک»** / **«تأیید و ثبت»**).
+- **PattN `8.0.6.0` `FinalOutboundTag` Awareness (`adapters/v2rayn.py`):** Inspects `RoutingItem.FinalOutboundTag` via `PRAGMA table_info` and warns when an active profile lacks an explicit `0-65535` proxy catch-all and defaults to `'direct'` or `'block'`.
+- **DNS Precedence Warning (`adapters/v2rayn.py`):** Warns explicitly when `dns.servers[0]` overlaps managed direct tokens without reordering user DNS servers.
+
+### Fixed
+- **Silent Policy Drop on `v2rayN` `<IndexId>-proxy-<Remarks>` Tags (`adapters/v2rayn.py`):** Added `_resolve_bin_tag()` (exact match or unique `-proxy-<tag>` suffix; refuses ambiguous duplicates) so overlapping policies are never silently dropped from `binConfigs/config.json` and tagless regenerated policy rules are deduplicated cleanly.
+- **User `direct` Rule Preservation (`adapters/v2rayn.py`):** Preserved user-created `direct` rules matching on `InboundTag`, `Source`, `SourcePort`, `Network`, or `User` during `apply_rules()` cleanup.
+- **Honest Locked `guiNDB.db` Reporting (`adapters/v2rayn.py`):** Tracked `self._last_db_error` so locked/unreadable databases report an explicit SQLite error instead of "no active routing profile found".
+- **Subdomain-Mode & Policy-Network Staleness (`adapters/v2rayn.py`, `core/sync_engine.py`):** Compared `(domain, include_subdomains)` (`full:` vs `domain:`) in both `get_status()` and `SyncEngine` drift detection, and compared normalized policy `network` (treating omitted Xray `network` as equivalent to `tcp,udp`).
+- **Arman VPN Restart-State Tracking (`adapters/arman_vpn.py`):** Persists `_dirty_core_pids` after offline fallback writes while running so `get_status()` keeps `restart_required=True` until process exit/restart or live API sync.
+- **DomainRegistry Rollback on Save Failure (`core/registry.py`):** Rolls back in-memory mutations across all 8 rule/policy CRUD mutators when `save()` fails.
+- **Interface Classification Boundary Matching (`core/traffic_monitor.py`):** Replaced raw substring matching for `tun`, `tap`, `vpn`, `warp`, `nord` with non-alphanumeric boundary regex to prevent misclassifying physical hardware NICs.
+- **Multi-PID Socket Verification & Cache Hook (`core/verifier.py`, `adapters/residential_vpn.py`):** Queried all matching PIDs (`@(...)`) instead of `Select-Object -First 1`; added `invalidate_meta_cache()`.
+- **Test & Smoke-Check Isolation (`app.py`, `tests/test_ux_soak_stress.py`, `scripts/benchmark_suite.py`):** `--smoke-check` now runs strictly in an isolated `TemporaryDirectory` with `adapters=[]`, `auto_sync=False`, and `auto_sync_on_startup=False`.
+- **Shutdown Guards (`ui/main_window.py`):** Prevented `MainWindow._scan_complete()` from spawning `auto_sync_on_startup` while closing, and suppressed modal dialogs during shutdown while unlocking buttons cleanly.
+- **Xray `binConfigs/config.json` `ruleTag` Tracking & Orphan Detection (`adapters/v2rayn.py`):** Tagged managed direct domain, download-app, and BitTorrent rules with `ruleTag` so drifted orphans are cleaned up reliably; ignored cosmetic `ruleTag` differences during semantic comparison; flagged orphaned managed policy `ruleTag`s left after disable/delete.
+- **Failed-Verification Audit Logging (`core/sync_engine.py`):** Included `any_verify_fail` in `record_operation()` so failed post-sync verifications with zero `modified_files` are logged.
+- **64-Bit Win32 Handles & Sleep/Resume Deltas (`adapters/base.py`, `adapters/elevation.py`, `core/discovery.py`, `core/traffic_monitor.py`):** Used isolated `ctypes.WinDLL(..., use_last_error=True)` with explicit 64-bit `argtypes`/`restype` across `OpenProcess`/`GetProcessTimes`/`QueryFullProcessImageNameW`/`CreateToolhelp32Snapshot`/`QueryServiceStatus`/`GetFileVersionInfo*`/`ShellExecuteW`; reset `TrafficMonitor` baseline deltas when `dt > 30.0s`.
+- **Verifier Parser & Case-Insensitive Matching (`core/verifier.py`):** Stopped `route print -4` active-route parsing at `Persistent Routes:` and lowercased Arman live connection target matching.
+
+### Security & Hygiene
+- **Logger Redaction Hardening (`core/logger.py`):** Added `_RedactingFormatter` in `setup_logger()` to redact formatted tracebacks (`exc_info`/`exc_text`), fixed `Authorization: Basic/Digest` credential redaction ordering, redacted URL userinfo (`http`/`https`/`socks*`/`ftp`), and scrubbed `Exception` args.
+- **UAC Elevation TOCTOU & PID-Reuse Guards (`adapters/elevation.py`):** Replaced `mkstemp`+`unlink` with private per-run `%TEMP%\vbm_uac_*` IPC directory, verified process `start_time` before `taskkill`, skipped unreadable executable paths, and extracted `_shell_execute_runas()` for safe test mocking.
+- Resolved absolute `SystemRoot\System32` paths via `system_exe()` for `tasklist.exe`, `sc.exe`, `taskkill.exe`, `ipconfig.exe`, `route.exe`, and `powershell.exe`.
+- Enforced `scheme == "http"` alongside loopback host checks on Arman VPN local API calls (`adapters/arman_vpn.py`).
+- Added comprehensive regression coverage (`tests/test_audit_v105_fixes.py`, `tests/test_redteam_findings.py`, `tests/test_final_hardening.py`).
+
 ## [1.0.5] — 2026-12-30
 
 ### Added
